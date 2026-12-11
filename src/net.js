@@ -145,11 +145,16 @@ export class Net {
     this.aBoom = mk('boom', this.onBoom);
     this.aDown = mk('down', this.onDown);
     this.aClk = mk('clk', this.onClock);
+    const su = this.g.standup;
+    this.aRnd = mk('rnd', (d, id) => su.onRound(d, id));
+    this.aArr = mk('arr', (d, id) => su.onArrive(d, id));
+    this.aVote = mk('vote', (d, id) => su.onVote(d, id));
     room.onPeerJoin(({ peerId }) => {
       this.failed.delete(peerId);
       this.remote(peerId);
       this.tx(this.aHi, this.hello(), peerId);
       if (this.isHost()) this.tx(this.aClk, this.clock(), peerId);
+      this.g.standup.peerJoined(peerId);
       this.status();
     });
     room.onPeerLeave(({ peerId }) => this.drop(peerId));
@@ -245,7 +250,7 @@ export class Net {
     this.clockT += dt;
     if (this.clockT > 3) {
       this.clockT = 0;
-      if (this.isHost() && this.remotes.size) this.tx(this.aClk, this.clock());
+      if (this.isHost() && this.remotes.size) { this.tx(this.aClk, this.clock()); this.g.standup.sendRound(); }
     }
     const now = performance.now() / 1000;
     for (const r of [...this.remotes.values()]) {

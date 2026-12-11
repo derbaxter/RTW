@@ -94,6 +94,7 @@ export class HUD {
     }
     out.push(...g.missions.blips());
     if (g.net) out.push(...g.net.blips());
+    if (g.standup) out.push(...g.standup.blips());
     return out;
   }
 

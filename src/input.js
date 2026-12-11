@@ -6,6 +6,7 @@ const PAD_KEYS = {
   8: ['KeyM'],                // View / Share: map
   9: ['KeyM'],                // Menu / Options: pause
   10: ['ShiftLeft'],          // left stick click: sprint
+  12: ['KeyN'],                // d-pad up: online, ready for the next stand-up
   14: ['KeyR'], 15: ['KeyR'], // d-pad left/right: radio
 };
 const DEAD = 0.18;

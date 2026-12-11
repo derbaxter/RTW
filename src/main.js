@@ -14,6 +14,7 @@ import { CameraRig } from './camera.js';
 import { HUD } from './hud.js';
 import { setDead, prebuildShapes } from './humanoid.js';
 import { Net, randomRoomCode } from './net.js';
+import { Standup } from './standup.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -71,6 +72,7 @@ class Game {
     this.pickups = new Pickups(this);
     this.missions = new Missions(this);
     this.net = new Net(this);
+    this.standup = new Standup(this);
 
     // The player's car headlight stays in the scene (dark while on foot) and is only moved between cars:
     // adding or removing a light changes every lit shader, which stalled the first car entry for ~3 s.
@@ -252,7 +254,7 @@ class Game {
       document.getElementById('netpanel').classList.remove('hidden');
       document.getElementById('invite').value = this.net.inviteLink();
       go();
-      this.hud.big('Online', `Room ${code} — invite link is on the pause screen (M)`, 5, '#7fd0ff');
+      this.standup.begin(1);
     });
     const copyBtn = document.getElementById('copyinvite');
     document.getElementById('netpanel').addEventListener('click', (e) => e.stopPropagation());
@@ -418,7 +420,7 @@ class Game {
       this.input.padPressed.clear();
     }
     if (!this.paused) this.update(dt);
-    else if (this.started) this.net.update(dt); // keep online peers in sync behind the pause map
+    else if (this.started) { this.net.update(dt); this.standup.update(dt); } // keep online peers in sync behind the pause map
     this.vehicles.wheels.sync(this.vehicles.list, this.camera.position);
     const n = this.sky.night;
     // eye adaptation: ease the exposure towards the sky's target
@@ -450,6 +452,7 @@ class Game {
     this.pickups.update(dt);
     this.missions.update(dt);
     this.net.update(dt);
+    this.standup.update(dt);
     this.fx.update(dt);
     this.camRig.update(dt, this);
     this.sky.update(dt, this.player.getPos(), this.camera.position);

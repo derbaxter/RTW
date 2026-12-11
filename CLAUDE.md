@@ -34,6 +34,10 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
 - `net.js`: P2P multiplayer (Trystero 0.27 / Nostr signalling + Metered TURN). Each client owns its own player and the car it drives;
   ambient traffic, peds, police and missions are local. Remote cars are "ghost" `Vehicle`s with `v.remote = peerId` (no local physics,
   `damage()` ignored); damage is applied by the victim via `hit` messages; car explosions broadcast `boom` by `v.netId`.
+- `standup.js`: the online mode (story missions are solo only). Everyone races to a "daily stand-up" spot; roll call completes
+  when the whole room is there; the host starts the next round once every player has voted ready (N / d-pad up). The spot comes
+  from hash(room code, round), so it needs no sync; `rnd` carries the round number (host), `arr` each player's own travel time,
+  `vote` each player's ready flag.
 
 ## Conventions
 
