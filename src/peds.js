@@ -35,18 +35,23 @@ export class Ped {
     this.keep = false; this.hostile = kind === 'gang';
     this.radius = 0.35;
     let o;
-    if (kind === 'cop') o = { skin: pick(SKIN), shirt: 0x26467f, pants: 0x151d30, hair: 0x111111, cap: 0x111a2e, belt: 0x111111, gun: true };
-    else if (kind === 'gang') o = { skin: pick(SKIN), shirt: 0x6a1b9a, sleeves: 0x1c1c1c, pants: 0x1a1a1a, hair: pick(HAIR), cap: Math.random() < 0.5 ? 0x6a1b9a : undefined, gun: true };
+    if (kind === 'cop') o = { skin: pick(SKIN), shirt: 0x26467f, pants: 0x151d30, hair: 0x111111, cap: 0x111a2e, belt: 0x111111, badge: true, collar: 0x1d3766, gun: true };
+    else if (kind === 'gang') o = { skin: pick(SKIN), shirt: 0x6a1b9a, sleeves: 0x1c1c1c, pants: 0x1a1a1a, hair: pick(HAIR), cap: Math.random() < 0.5 ? 0x6a1b9a : undefined, hood: Math.random() < 0.4, beard: Math.random() < 0.4, gun: true };
     else {
       const shirt = pick(SHIRT);
+      const female = Math.random() < 0.45;
       o = {
         skin: pick(SKIN), shirt, pants: pick(PANTS), hair: pick(HAIR),
         shoes: pick([0x1c1c1c, 0xeeeeee, 0x5a3a22, 0x2a3550]),
-        shortSleeves: Math.random() < 0.4, longHair: Math.random() < 0.35, bald: Math.random() < 0.06,
+        shortSleeves: Math.random() < 0.4, female,
+        longHair: female ? Math.random() < 0.8 : Math.random() < 0.05,
+        bald: !female && Math.random() < 0.08, beard: !female && Math.random() < 0.3,
+        hood: Math.random() < 0.12,
         sleeves: Math.random() < 0.2 ? pick(SHIRT) : undefined,
-        build: 0.9 + Math.random() * 0.25, height: 0.93 + Math.random() * 0.13,
+        build: (female ? 0.88 : 0.95) + Math.random() * 0.2, height: (female ? 0.9 : 0.95) + Math.random() * 0.11,
       };
-      if (o.shortSleeves) o.sleeves = shirt;
+      if (o.shortSleeves || o.hood) o.sleeves = shirt;   // hoodies and T-shirts are one colour
+      if (o.hood) o.shortSleeves = false;
     }
     if (look) Object.assign(o, look);
     this.armed = !!o.gun;

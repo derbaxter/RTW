@@ -12,13 +12,24 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
 
 ## Code map (src/)
 
-- `main.js`: `Game`. Renderer + EffectComposer (RenderPass, UnrealBloom, OutputPass), quality levels
+- `main.js`: `Game`. `init()` builds the world in stages behind the title screen's progress bar (`game.ready` resolves
+  when Play is enabled) and `warmShaders()` precompiles every material for both sun-shadow states. Renderer + EffectComposer (RenderPass → `LookPass`), quality levels
   (`applyQuality`, Auto steps down when frames > 22 ms), UI wiring, explosions, death/respawn, save (`localStorage rtw-save-v1`), main loop.
 - `city.js`: procedural 8×8 block city (merged geometry per material), lamps, traffic lights, map canvas. Exports grid constants.
-- `textures.js`: all procedural canvas textures. `sky.js`: sky shader, sun/moon, fog, PMREM reflections (rebuilt only when the sky changes).
+- `textures.js`: all procedural canvas textures. Surfaces are painted as albedo + height (→ normal map) + ORM
+  (R = AO, G = roughness, B = metal), so glass is glossy/mirror and walls rough from one texture set.
+- `sky.js`: physically based atmosphere (Rayleigh + Mie + ozone) rendered into a 256×96 sky LUT every frame; a JS twin
+  of the same model gives the sun colour/intensity, bounce fill, ground colour, fog colours and auto-exposure.
+  PMREM reflections (sky + a fake distant skyline ring) are rebuilt only when the sky changes. `scene.fog` is null.
+- `post.js`: `LookPass`, one full-screen pass: GTAO (from the scene depth, normals reconstructed, ≤900 px wide),
+  height fog / aerial perspective, bloom (UnrealBloomPass driven from here at quarter res), AgX, grade, vignette, grain.
 - `vehicle.js`: car models (static parts merged per material, cached per type), arcade physics, `WheelPool` (all tyres/rims as 2 InstancedMeshes).
 - `traffic.js`: traffic AI, police AI, `VehicleManager`. `peds.js`: pedestrians/cops/gangs + `PedManager`.
-- `humanoid.js`: people. All parts share one vertex-coloured material (`BODY_MAT`); parts merged per joint and cached; `humanoidLOD`.
+- `humanoid.js`: people, sculpted from lofted cross-sections (`loft`) that overlap at the joints, with a modelled face (eyes, lids,
+  nose, lips, ears) and clumped hair. Everything shares one vertex-coloured material (`BODY_MAT`); an 8×1 atlas gives each piece its
+  roughness/metalness (skin, cloth, leather, eye...). Pieces are merged per joint and cached by look; `humanoidLOD`. ~11.6k tris per
+  person: 34 people crowded close with shadows cost ~1.1 ms GPU on High. Shapes (cached by flags, `prebuildShapes()` at load)
+  are separate from colours (per-look palette), so a new look only fills a colour buffer (~1.3 ms).
 - `player.js`, `camera.js`, `input.js` (keyboard/mouse + Gamepad API mapping), `weapons.js` (hitscan), `wanted.js`, `missions.js`, `hud.js`, `fx.js`, `audio.js` (all WebAudio, no asset files).
 - `net.js`: P2P multiplayer (Trystero 0.27 / Nostr signalling + Metered TURN). Each client owns its own player and the car it drives;
   ambient traffic, peds, police and missions are local. Remote cars are "ghost" `Vehicle`s with `v.remote = peerId` (no local physics,
@@ -31,16 +42,29 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
 
 ## Performance rules (measured; keep them)
 
+- Never add or remove lights, or toggle `castShadow`, mid-game without precompiling: the light/shadow count is part
+  of every lit shader's key, so it recompiles them all (adding the car headlight on first car entry stalled ~2.8 s).
+  The headlight stays in the scene and is re-parented. Precompile with the composer's buffer bound: programs
+  compiled against the screen get tone mapping/sRGB baked in and are never reused.
+- Check for first-use hitches by stepping `game.frame()` with the loop stopped and watching `renderer.info.programs.length`.
+
 - The bottleneck was CPU draw calls (~1,040/frame → 378 after merging). Don't add per-car or per-person meshes: merge into the cached
   per-type geometry or the shared materials instead. Shadows only for nearby cars (<70 m) and people (<40 m).
 - On High, 4× MSAA at 1.5× resolution was the GPU bottleneck; High uses 2× MSAA. Rebuilding the PMREM causes a ~30–60 ms hitch.
+- Post must not re-render the scene or write back into the multisampled scene buffer (each write forces another MSAA
+  resolve: blending bloom into it cost ~5 ms). Everything after the RenderPass reads its resolved colour + depth.
+- GPU time per frame on the user's M2 at 1670×912 (2026-12-11): High 17.6 ms, Medium 11.3, Low 2.9
+  (before the realism pass: 16.5 / 11.2 / 2.5). Full-res GTAO cost 12 ms; that's why it's capped at 900 px and 8 samples.
 
 ## Testing recipes
 
 - Headless Chrome via puppeteer-core with `--use-angle=swiftshader --enable-unsafe-swiftshader`. It's slow (~6 fps), so stop
   the loop (`game.renderer.setAnimationLoop(null)`) and step manually: `game.input.pollPad(); game.update(1/30); game.input.endFrame()`.
-- Start a game: `game.input.free = true; document.getElementById('play').click()` (or `play-online` with `#room=CODE` in the URL).
+- Start a game: `await game.ready; game.input.free = true; document.getElementById('play').click()` (or `play-online` with `#room=CODE` in the URL).
 - Background pages get no requestAnimationFrame, so in two-page multiplayer tests drive each page with `setInterval` calling `game.update`.
 - `?relay` in the URL forces all WebRTC through TURN (verifies the relay credentials).
 - Controller tests: override `navigator.getGamepads` with a fake standard-mapping pad object.
 - For visual checks, use the user's Chrome (claude-in-chrome) and set `game.sky.time` for day/night.
+  `game.look.uniforms.debugAO.value = 1` shows the AO buffer.
+- GPU cost: rAF timings are vsync-quantized, so stop the loop and time N × `game.composer.render()` followed by a 1-pixel
+  `gl.readPixels` (forces the GPU to finish). Compare against the previous commit with `git stash -u` in the same window.

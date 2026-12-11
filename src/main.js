@@ -12,12 +12,12 @@ import { Pickups } from './pickups.js';
 import { Missions } from './missions.js';
 import { CameraRig } from './camera.js';
 import { HUD } from './hud.js';
-import { setDead } from './humanoid.js';
+import { setDead, prebuildShapes } from './humanoid.js';
 import { Net, randomRoomCode } from './net.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { LookPass } from './post.js';
 
 const SAVE_KEY = 'rtw-save-v1';
 const QUALITY = ['High', 'Medium', 'Low'];
@@ -32,18 +32,35 @@ class Game {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.toneMapping = THREE.AgXToneMapping;
-    r.toneMappingExposure = 1.15;
+    r.toneMappingExposure = 1;
     r.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 2500);
     this.time = 0;
+    this.started = false;
+    this.paused = true;
+    this.ready = this.init();
+  }
 
-    this.input = new Input(canvas);
+  // Builds the world in stages behind the title screen's progress bar, compiles every shader, then enables Play.
+  async init() {
+    const r = this.renderer;
+    const bar = document.getElementById('lfill'), status = document.getElementById('lstatus');
+    const stage = async (pct, text) => {
+      bar.style.width = pct + '%';
+      status.textContent = text;
+      // let the page paint the progress (rAF doesn't fire in background tabs, so fall back to a timer)
+      await new Promise((res) => { requestAnimationFrame(() => setTimeout(res, 0)); setTimeout(res, 60); });
+    };
+    await stage(5, 'Painting the city');
+    this.input = new Input(this.canvas);
     this.audio = new AudioSys();
     this.sky = new Sky(this.scene, r);
     this.city = new City(this.scene);
     this.colliders = this.city.colliders;
+    await stage(40, 'Filling the streets');
+    prebuildShapes();
     this.fx = new FX(this.scene);
     this.vehicles = new VehicleManager(this);
     this.peds = new PedManager(this);
@@ -55,9 +72,12 @@ class Game {
     this.missions = new Missions(this);
     this.net = new Net(this);
 
+    // The player's car headlight stays in the scene (dark while on foot) and is only moved between cars:
+    // adding or removing a light changes every lit shader, which stalled the first car entry for ~3 s.
     this.headlight = new THREE.SpotLight(0xfff1d0, 0, 70, 0.55, 0.5, 1.2);
     this.headlight.position.set(0, 1, 1.5);
     this.headlight.target.position.set(0, 0, 25);
+    this.scene.add(this.headlight, this.headlight.target);
 
     const start = this.city.sidewalkMid(4, 4, 'n');
     this.player.placeAt(start.x, start.z, Math.PI);
@@ -67,8 +87,6 @@ class Game {
     this.vehicles.fill();
     this.peds.fill();
 
-    this.started = false;
-    this.paused = true;
     this.downT = 0;
     this.zoneName = '';
     this.setupUI();
@@ -85,22 +103,58 @@ class Game {
     // place the camera for the title screen
     this.camRig.update(0.016, this);
     this.sky.update(0, this.player, this.camera.position);
+    this.renderer.toneMappingExposure = this.sky.exposure;
+    await stage(60, 'Compiling shaders');
+    await this.warmShaders((f) => { bar.style.width = 60 + f * 35 + '%'; });
+    await stage(96, 'Lighting');
+    this.composer.render(); // first real frame: shadow-map shaders, post passes and the reflection probe
+    bar.style.width = '100%';
+    document.getElementById('start').classList.remove('loading');
     this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  // Compile every material in the scene (hidden pools included) for both sun-shadow states, so neither the first
+  // gunshot nor Auto quality dropping to Low compiles shaders mid-game. Uses parallel compilation where the
+  // browser supports it, so the page stays responsive.
+  async warmShaders(progress) {
+    const r = this.renderer, sun = this.sky.sun;
+    const extras = new THREE.Group(); // materials that only appear later (online players' name tags)
+    extras.add(new THREE.Sprite(new THREE.SpriteMaterial({ depthWrite: false, transparent: true })));
+    this.scene.add(extras);
+    const on = sun.castShadow;
+    const states = [!on, on];
+    for (let i = 0; i < states.length; i++) {
+      sun.castShadow = states[i];
+      // shader variants depend on the render target (tone mapping, output colour space): use the one the scene
+      // is really drawn into, the composer's buffer, not the screen
+      r.setRenderTarget(this.composer.readBuffer);
+      const done = r.compileAsync(this.scene, this.camera);
+      r.setRenderTarget(null);
+      await done;
+      progress((i + 1) / states.length);
+    }
+    sun.castShadow = on;
+    this.scene.remove(extras);
   }
 
   setupPost() {
     const r = this.renderer;
     const size = r.getDrawingBufferSize(new THREE.Vector2());
-    const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    // the depth texture feeds ambient occlusion and fog without re-rendering the scene
+    const rt = new THREE.WebGLRenderTarget(size.x, size.y, {
+      type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(size.x, size.y),
+    });
     this.composer = new EffectComposer(r, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.3, 0.35, 0.9);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
+    // bloom (quarter resolution, driven by the look pass), then AO, fog, tone mapping and grading in one pass
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 4, innerHeight / 4), 0.2, 0.5, 1.0);
+    this.look = new LookPass(this.scene, this.camera, this.sky, this.bloom, size.x, size.y);
+    this.composer.addPass(this.look);
   }
 
-  // ---- graphics quality. High: 1.5x res, bloom, 2x MSAA. Medium: 1x res, bloom, 4x MSAA.
-  // Low: 0.8x res, no bloom, no sun shadows. (4x MSAA at 1.5x res was the GPU bottleneck.)
+  // ---- graphics quality. High: 1.5x res, bloom, ambient occlusion, 2x MSAA. Medium: 1x res, bloom, AO, 4x MSAA.
+  // Low: 0.8x res, no bloom, no AO, no sun shadows. (4x MSAA at 1.5x res was the GPU bottleneck.)
+  // Fog and the film pass run on every level: they are cheap and the look depends on them.
   setupQuality() {
     let s = 'auto';
     try { s = localStorage.getItem('rtw-quality') || 'auto'; } catch { /* storage unavailable */ }
@@ -130,6 +184,7 @@ class Game {
     this.composer.setPixelRatio(pr);
     this.composer.setSize(innerWidth, innerHeight);
     this.bloom.enabled = level < 2;
+    this.look.aoEnabled = level < 2;
     this.sky.sun.castShadow = level < 2;
     const btn = document.getElementById('gfx');
     if (btn) btn.textContent = `Graphics: ${this.qSetting === 'auto' ? `Auto (${QUALITY[level]})` : QUALITY[level]}`;
@@ -289,11 +344,11 @@ class Game {
   }
 
   onEnterVehicle(v) {
-    v.mesh.add(this.headlight, this.headlight.target);
+    v.mesh.add(this.headlight, this.headlight.target); // re-parented: the scene's light count stays the same
     if (this.audio.station >= 0) this.hud.radio(this.stationName());
   }
-  onExitVehicle(v) {
-    v.mesh.remove(this.headlight, this.headlight.target);
+  onExitVehicle() {
+    this.scene.add(this.headlight, this.headlight.target);
   }
   stationName() { return ['PULSE 101.4', 'LOW END FM', 'NEON DRIVE'][this.audio.station] || 'RADIO OFF'; }
 
@@ -365,8 +420,11 @@ class Game {
     else if (this.started) this.net.update(dt); // keep online peers in sync behind the pause map
     this.vehicles.wheels.sync(this.vehicles.list, this.camera.position);
     const n = this.sky.night;
-    this.bloom.strength = 0.15 + n * 0.3;
-    this.bloom.threshold = 0.95 - n * 0.2;
+    // eye adaptation: ease the exposure towards the sky's target
+    const r = this.renderer;
+    r.toneMappingExposure += (this.sky.exposure - r.toneMappingExposure) * Math.min(1, dt * 1.5);
+    this.bloom.strength = 0.12 + n * 0.25;
+    this.bloom.threshold = (1.6 - n * 0.6) / r.toneMappingExposure; // bloom only what is bright on screen
     this.composer.render();
     this.input.endFrame();
   }
@@ -395,7 +453,7 @@ class Game {
     this.camRig.update(dt, this);
     this.sky.update(dt, this.player.getPos(), this.camera.position);
     this.city.update(dt, this.sky.night);
-    this.headlight.intensity = this.sky.night * 60;
+    this.headlight.intensity = this.player.vehicle ? this.sky.night * 60 : 0;
     this.updateAudio();
     this.hud.update(dt);
 

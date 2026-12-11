@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32, clamp } from './util.js';
 import { Colliders } from './physics.js';
 import {
@@ -87,18 +87,58 @@ function treeCrownGeo(seed) {
   const parts = [];
   const blobs = [[0, 3.9, 0, 1.6], [0.9, 3.4, 0.4, 1.2], [-0.8, 3.5, -0.5, 1.25], [0.2, 4.6, -0.3, 1.15], [-0.3, 3.3, 0.9, 1.1]];
   for (const [x, y, z, r] of blobs) {
-    const g = new THREE.IcosahedronGeometry(r, 2);
+    const ico = new THREE.IcosahedronGeometry(r, 2);
+    ico.deleteAttribute('uv');
+    ico.deleteAttribute('normal');
+    const g = mergeVertices(ico);   // share vertices first so the jitter keeps the surface closed and smooth
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const k = 1 + (rng() - 0.5) * 0.22;
       p.setXYZ(i, p.getX(i) * k + x, p.getY(i) * k * 0.92 + y, p.getZ(i) * k + z);
     }
-    g.deleteAttribute('uv');
     parts.push(g);
   }
   const m = mergeGeometries(parts);
-  m.computeVertexNormals();
+  m.computeVertexNormals();   // smooth: the foliage shader adds the leafy detail
   return m;
+}
+
+// Foliage detail without extra geometry: 3D noise in the crown's own space darkens the gaps between leaf
+// clumps, bumps the normal per clump and shades the underside of the crown.
+function foliageMaterial() {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vLeafP;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vLeafP = position;
+#ifdef USE_INSTANCING
+vLeafP.xz += instanceMatrix[3].xz * 0.37;   // a different pattern on every tree
+#endif`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vLeafP;
+float lh(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float ln(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(lh(i), lh(i + vec3(1,0,0)), f.x), mix(lh(i + vec3(0,1,0)), lh(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(lh(i + vec3(0,0,1)), lh(i + vec3(1,0,1)), f.x), mix(lh(i + vec3(0,1,1)), lh(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float leafH(vec3 p) { return ln(p * 2.4) * 0.65 + ln(p * 6.1) * 0.35; }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+float leafHeight = leafH(vLeafP);
+diffuseColor.rgb *= mix(0.3, 1.15, smoothstep(0.3, 0.75, leafHeight));
+diffuseColor.rgb *= 0.62 + 0.38 * smoothstep(2.4, 4.6, vLeafP.y);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+{
+  vec2 dh = vec2(dFdx(leafHeight), dFdy(leafHeight)) * 0.6;
+  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+  vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+  float det = dot(sx, r1) * faceDirection;
+  normal = normalize(abs(det) * normal - sign(det) * (dh.x * r1 + dh.y * r2));
+}`);
+  };
+  return mat;
 }
 
 function coniferGeo() {
@@ -190,31 +230,37 @@ export class City {
     this.conifers = [];
 
     // ---- materials
-    const asphaltTex = asphaltTexture(); asphaltTex.repeat.set((EDGE * 2) / 14, (EDGE * 2) / 14);
-    const grassTex = grassTexture();
-    const walkTex = sidewalkTexture();
-    const concTex = concreteTexture();
+    const asphalt = asphaltTexture();
+    const grass = grassTexture();
+    const walk = sidewalkTexture();
+    const conc = concreteTexture();
+    const rep = (set, n) => { for (const t of Object.values(set)) t.repeat.set(n, n); return set; };
+    const cloneSet = (set) => { const o = {}; for (const [k, t] of Object.entries(set)) o[k] = t.clone(); return o; };
+    rep(asphalt, (EDGE * 2) / 14);
     this.classicTex = facadeTextures('classic');
     this.glassTex = facadeTextures('glass');
     this.shopTex = storefrontTextures();
 
     // ---- island, water, asphalt
-    const islandGrass = grassTex.clone(); islandGrass.repeat.set(70, 70); islandGrass.needsUpdate = true;
-    const wall = new THREE.MeshStandardMaterial({ color: 0x8a8680, roughness: 0.9, map: concTex });
+    const islandGrass = rep(cloneSet(grass), 70);
+    const wall = new THREE.MeshStandardMaterial({ color: 0x8a8680, roughness: 0.9, map: conc.map, normalMap: conc.normal });
     const island = new THREE.Mesh(
       new THREE.BoxGeometry(WORLD_LIMIT * 2 + 40, 2, WORLD_LIMIT * 2 + 40),
-      [wall, wall, new THREE.MeshStandardMaterial({ map: islandGrass, roughness: 1, envMapIntensity: 0.4 }), wall, wall, wall]
+      [wall, wall, new THREE.MeshStandardMaterial({ map: islandGrass.map, normalMap: islandGrass.normal, roughness: 1 }), wall, wall, wall]
     );
     island.position.y = -1.02; island.receiveShadow = true; scene.add(island);
     this.waterNormal = waterNormalTexture(); this.waterNormal.repeat.set(160, 160);
     const water = new THREE.Mesh(
       new THREE.PlaneGeometry(5000, 5000),
-      new THREE.MeshStandardMaterial({ color: 0x1b4a63, roughness: 0.06, metalness: 0.2, normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.5, 0.5) })
+      new THREE.MeshPhysicalMaterial({ color: 0x0c2230, roughness: 0.04, metalness: 0, ior: 1.33, normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.35, 0.35) })
     );
     water.rotation.x = -Math.PI / 2; water.position.y = -1.4; scene.add(water);
     const asph = new THREE.Mesh(
       new THREE.PlaneGeometry(EDGE * 2, EDGE * 2),
-      new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.92, color: 0xe0dcd6, envMapIntensity: 0.35 })
+      new THREE.MeshStandardMaterial({
+        map: asphalt.map, normalMap: asphalt.normal, roughnessMap: asphalt.orm, aoMap: asphalt.orm,
+        roughness: 1, normalScale: new THREE.Vector2(0.8, 0.8),
+      })
     );
     asph.rotation.x = -Math.PI / 2; asph.receiveShadow = true; scene.add(asph);
 
@@ -257,24 +303,27 @@ export class City {
       scene.add(m);
       return m;
     };
+    // facades: roughness, metalness and AO come from one ORM texture (R = AO, G = roughness, B = metal)
+    const pbr = (t) => ({ map: t.map, emissiveMap: t.em, normalMap: t.normal, roughnessMap: t.orm, metalnessMap: t.orm, aoMap: t.orm, roughness: 1, metalness: 1 });
     this.classicMat = new THREE.MeshStandardMaterial({
-      vertexColors: true, map: this.classicTex.map, emissiveMap: this.classicTex.em,
-      emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.85, metalness: 0.0, envMapIntensity: 0.5,
+      vertexColors: true, ...pbr(this.classicTex), emissive: 0xffffff, emissiveIntensity: 0, normalScale: new THREE.Vector2(1, 1),
     });
     this.glassMat = new THREE.MeshStandardMaterial({
-      vertexColors: true, map: this.glassTex.map, emissiveMap: this.glassTex.em,
-      emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.12, metalness: 0.75,
+      vertexColors: true, ...pbr(this.glassTex), emissive: 0xffffff, emissiveIntensity: 0,
     });
-    this.shopMat = new THREE.MeshStandardMaterial({
-      map: this.shopTex.map, emissiveMap: this.shopTex.em, emissive: 0xffffff, emissiveIntensity: 0.15, roughness: 0.5,
-    });
+    this.shopMat = new THREE.MeshStandardMaterial({ ...pbr(this.shopTex), emissive: 0xffffff, emissiveIntensity: 0.15 });
     mesh(L.classic, this.classicMat);
     mesh(L.glass, this.glassMat);
     mesh(L.shop, this.shopMat);
-    mesh(L.walk, new THREE.MeshStandardMaterial({ vertexColors: true, map: walkTex, roughness: 0.95, envMapIntensity: 0.35, color: 0xf2ece2 }), false);
-    mesh(L.grass, new THREE.MeshStandardMaterial({ vertexColors: true, map: grassTex, roughness: 1, envMapIntensity: 0.4 }), false);
-    mesh(L.lot, new THREE.MeshStandardMaterial({ vertexColors: true, map: asphaltTex.clone(), roughness: 0.92, envMapIntensity: 0.35 }), false);
-    mesh(L.plain, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, envMapIntensity: 0.5 }));
+    mesh(L.walk, new THREE.MeshStandardMaterial({
+      vertexColors: true, map: walk.map, normalMap: walk.normal, roughnessMap: walk.orm, aoMap: walk.orm, roughness: 1, color: 0xf2ece2,
+    }), false);
+    mesh(L.grass, new THREE.MeshStandardMaterial({ vertexColors: true, map: grass.map, normalMap: grass.normal, roughness: 1 }), false);
+    const lotTex = cloneSet(asphalt);
+    mesh(L.lot, new THREE.MeshStandardMaterial({
+      vertexColors: true, map: lotTex.map, normalMap: lotTex.normal, roughnessMap: lotTex.orm, aoMap: lotTex.orm, roughness: 1,
+    }), false);
+    mesh(L.plain, new THREE.MeshStandardMaterial({ vertexColors: true, normalMap: conc.normal, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.85 }));
 
     this.buildTrees();
     this.buildLamps();
@@ -530,7 +579,7 @@ export class City {
     const trunkGeo = new THREE.CylinderGeometry(0.14, 0.26, 3.2, 7); trunkGeo.translate(0, 1.6, 0);
     const crown = treeCrownGeo(5);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b4332, roughness: 1 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+    const leafMat = foliageMaterial();
     const m = new THREE.Object3D(), col = new THREE.Color();
     const make = (list, geo, hue) => {
       const trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, list.length);
@@ -712,8 +761,8 @@ export class City {
       m.y.emissiveIntensity = st === 'y' ? 4 : 0.04;
       m.g.emissiveIntensity = st === 'g' ? 4 : 0.04;
     }
-    this.classicMat.emissiveIntensity = night * 0.75;
-    this.glassMat.emissiveIntensity = night * 0.6;
+    this.classicMat.emissiveIntensity = night * 0.6;
+    this.glassMat.emissiveIntensity = night * 0.3;
     this.shopMat.emissiveIntensity = 0.1 + night * 0.9;
     this.bulbMat.emissiveIntensity = night * 6;
     this.poolMat.opacity = night * 0.4;

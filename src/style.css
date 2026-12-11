@@ -84,6 +84,12 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #000; colo
 #play-online { background: #7fd0ff; box-shadow: 0 6px 0 #2f7bd9; }
 #play-online:hover { background: #a6e0ff; }
 .playrow { margin-top: 20px; display: flex; justify-content: center; align-items: center; }
+#loader { margin: 28px auto 6px; width: 420px; display: none; }
+#start.loading #loader { display: block; }
+#start.loading .playrow, #start.loading .hint.small { display: none; }
+.lbar { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.12); overflow: hidden; }
+.lbar i { display: block; height: 100%; width: 0; background: #ffd23a; box-shadow: 0 0 10px rgba(255,210,58,0.6); transition: width 0.25s; }
+#lstatus { margin-top: 10px; font: 16px Impact, sans-serif; letter-spacing: 3px; color: #bbb; text-transform: uppercase; }
 .namefield { font: 18px Impact, sans-serif; letter-spacing: 2px; color: #ddd; }
 .namefield input { margin-left: 10px; font: 18px Arial, sans-serif; padding: 7px 10px; width: 200px; border-radius: 4px;
   border: 1px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.5); color: #fff; }
