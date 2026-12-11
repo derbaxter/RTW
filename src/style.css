@@ -75,6 +75,8 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #000; colo
 .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 18px; text-align: left; font-size: 15px;
   background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); padding: 16px 20px; border-radius: 8px; }
 .controls b { color: #ffd23a; display: inline-block; min-width: 78px; }
+.padhint { margin-top: 10px; font-size: 14px; color: #bbb; line-height: 1.5; }
+.padhint b { color: #7fd0ff; margin-right: 6px; }
 .hint { margin-top: 16px; color: #aaa; font-size: 15px; }
 #play, #play-online { margin: 0 8px; font: 26px Impact, sans-serif; letter-spacing: 3px; padding: 14px 44px; border: 0; cursor: pointer;
   background: #ffd23a; color: #111; border-radius: 4px; box-shadow: 0 6px 0 #a8801a; pointer-events: auto; }

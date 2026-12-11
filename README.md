@@ -34,6 +34,25 @@ Click **Play online** on the title screen. You get a room code, and the invite l
 | R | Cycle radio station (plays in cars) |
 | M / Esc | Pause and show the map |
 
+### Controller
+
+Any controller the browser recognises works: Xbox, PlayStation, Switch Pro and most USB/Bluetooth pads. Press a button once after loading so the browser exposes it.
+
+| Button | On foot | In a car |
+| --- | --- | --- |
+| Left stick | Move (push gently to walk) | Steer |
+| Right stick | Look | Look |
+| RT / R2 | Shoot / punch | Accelerate |
+| LT / L2 | Aim (snaps to a nearby target) | Brake / reverse |
+| A / Cross | Jump | Handbrake |
+| B / Circle | Sprint (hold) | Horn |
+| Y / Triangle | Enter car | Exit car |
+| LB / RB | Switch weapon | |
+| D-pad left/right | | Radio station |
+| Start / View | Pause and map (Start or A resumes) | |
+
+Controllers also vibrate for gunfire, hits, crashes and explosions (Chrome and Edge).
+
 ## What's in it
 
 - **City**: an 8×8 block grid with downtown towers, parks, parking lots, a hospital, a police station, Dex Auto, and the docks. Buildings have lit windows at night. Traffic lights cycle, and there are street lamps and crosswalks.

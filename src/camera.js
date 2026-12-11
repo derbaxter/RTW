@@ -26,6 +26,15 @@ export class CameraRig {
       this.pitch += inp.mouse.dy * sens;
       if (inp.mouse.dx || inp.mouse.dy) this.mouseT = 0;
     }
+    const pad = inp.pad;
+    if (pad.rx || pad.ry) {
+      // right stick: curved response for fine aiming, slower while aiming down sights
+      const curve = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.6);
+      const k = (p.aiming ? 1.5 : 3.2) * dt;
+      this.yaw -= curve(pad.rx) * k;
+      this.pitch += curve(pad.ry) * k * 0.7;
+      this.mouseT = 0;
+    }
     if (p.vehicle && inp.mouse.wheel) this.zoom = clamp(this.zoom + inp.mouse.wheel * 0.12, 0.6, 1.8);
     this.mouseT += dt;
     this.pitch -= this.recoil;

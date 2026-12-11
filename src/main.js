@@ -100,9 +100,9 @@ class Game {
   setupUI() {
     const startEl = document.getElementById('start');
     const pauseEl = document.getElementById('pause');
-    const go = () => {
+    const go = (lock = true) => {
       this.audio.init();
-      this.input.lock();
+      if (lock) this.input.lock();
       startEl.classList.add('hidden');
       pauseEl.classList.add('hidden');
       document.getElementById('hud').classList.remove('hidden');
@@ -110,8 +110,17 @@ class Game {
       this.paused = false;
       if (!this.zoneName) { this.zoneName = districtAt(this.player.x, this.player.z); this.hud.zone(this.zoneName); }
     };
-    document.getElementById('play').addEventListener('click', go);
-    pauseEl.addEventListener('click', go);
+    this.resume = go;
+    document.getElementById('play').addEventListener('click', () => go());
+    pauseEl.addEventListener('click', () => go());
+    // after resuming with a controller the mouse isn't captured; a click on the game captures it
+    this.canvas.addEventListener('click', () => {
+      if (this.started && !this.paused && !this.input.locked && !this.input.free) this.input.lock();
+    });
+    addEventListener('gamepadconnected', (e) => {
+      if (this.started) this.hud.toast('Controller connected');
+      console.info('[pad]', e.gamepad.id, e.gamepad.mapping);
+    });
 
     // ---- multiplayer
     const nameEl = document.getElementById('pname');
@@ -173,6 +182,7 @@ class Game {
     const dist = this.distToListener(x, z);
     this.audio.explosion(dist);
     this.camRig.shake(Math.max(0, 1.2 - dist / 40));
+    if (dist < 50) this.input.rumble(1 - dist / 50, 0.8 - dist / 70, 450);
     const R = 7.5;
     for (const p of this.peds.list) {
       const d = Math.hypot(p.x - x, p.z - z);
@@ -214,6 +224,7 @@ class Game {
     const pv = this.player.vehicle;
     if (pv && (v === pv || other === pv)) {
       this.camRig.shake(Math.min(0.6, imp / 40));
+      this.input.rumble(Math.min(1, imp / 25), Math.min(1, imp / 15), 120 + Math.min(200, imp * 8));
       const o = v === pv ? other : v;
       if (o && o.type === 'police' && o.ai) this.crime('hitPolice', x, z);
       if (imp > 22) this.player.takeDamage((imp - 22) * 2, 'crash');
@@ -285,6 +296,12 @@ class Game {
   // ------------------------------------------------------------ loop
   frame() {
     const dt = Math.min(this.clock.getDelta(), 0.05);
+    this.input.pollPad();
+    // Start or A on a controller resumes from the pause map
+    if (this.started && this.paused && (this.input.padHit(9) || this.input.padHit(0))) {
+      this.resume(false);
+      this.input.padPressed.clear();
+    }
     if (!this.paused) this.update(dt);
     else if (this.started) this.net.update(dt); // keep online peers in sync behind the pause map
     const n = this.sky.night;
@@ -297,7 +314,11 @@ class Game {
   update(dt) {
     const inp = this.input;
     this.time += dt;
-    if (inp.hit('KeyM')) { document.exitPointerLock?.(); if (this.input.free) this.pause(); return; }
+    if (inp.hit('KeyM')) {
+      if (this.input.locked) document.exitPointerLock();
+      this.pause();
+      return;
+    }
     if (inp.hit('KeyR')) {
       const name = this.audio.cycleStation();
       this.hud.radio(this.player.vehicle ? name : name + ' (in cars)');
@@ -324,11 +345,17 @@ class Game {
       if (this.downT > 4.5) this.respawn();
     }
     if (!pl.dead && pl.arrestT > 0.3) this.hud.prompt('Getting arrested! Move!');
-    else if (!pl.dead && !pl.vehicle && this.nearCar()) this.hud.prompt('F — get in');
+    else if (!pl.dead && !pl.vehicle && this.nearCar()) this.hud.prompt(`${this.btn('Y', '△', 'F')} — get in`);
     else this.hud.prompt('');
 
     const z = districtAt(pl.x, pl.z);
     if (z !== this.zoneName) { this.zoneName = z; this.hud.zone(z); }
+  }
+
+  // button label for the device in use
+  btn(xbox, ps, key) {
+    if (this.input.lastDevice !== 'pad') return key;
+    return this.input.pad.ps ? ps : xbox;
   }
 
   nearCar() {

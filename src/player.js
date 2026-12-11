@@ -71,6 +71,7 @@ export class Player {
     }
     this.health -= d;
     this.g.hud.hurt();
+    this.g.input.rumble(Math.min(1, 0.25 + d / 60), 0.3, 160);
     if (this.health <= 0) { this.health = 0; this.g.playerDown('dead'); }
   }
 
@@ -90,6 +91,7 @@ export class Player {
     }
     for (let k = 0; k < 4; k++) if (inp.hit('Digit' + (k + 1))) this.switchWeapon(WEAPON_ORDER[k]);
     if (inp.mouse.wheel && !this.vehicle) this.cycleWeapon(inp.mouse.wheel > 0 ? 1 : -1);
+    if (inp.padWeapon && !this.vehicle) this.cycleWeapon(inp.padWeapon);
 
     if (this.vehicle) return this.updateDriving(dt);
     this.updateOnFoot(dt);
@@ -97,10 +99,11 @@ export class Player {
 
   updateDriving(dt) {
     const g = this.g, inp = g.input, v = this.vehicle;
-    const thr = (inp.down('KeyW') || inp.down('ArrowUp') ? 1 : 0) - (inp.down('KeyS') || inp.down('ArrowDown') ? 1 : 0);
-    const steer = (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) - (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0);
-    v.inputs.throttle = thr;
-    v.inputs.steer = steer;
+    const pad = inp.pad;
+    const thr = (inp.down('KeyW') || inp.down('ArrowUp') ? 1 : 0) - (inp.down('KeyS') || inp.down('ArrowDown') ? 1 : 0) + pad.rt - pad.lt;
+    const steer = (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0) - (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0) + pad.lx;
+    v.inputs.throttle = clamp(thr, -1, 1);
+    v.inputs.steer = clamp(steer, -1, 1);
     v.inputs.handbrake = inp.down('Space');
     this.x = v.x; this.z = v.z; this.y = v.y; this.heading = v.heading;
     if (inp.hit('KeyH')) {
@@ -120,10 +123,18 @@ export class Player {
     if (inp.down('KeyS') || inp.down('ArrowDown')) { mx -= fx; mz -= fz; }
     if (inp.down('KeyD') || inp.down('ArrowRight')) { mx += rx; mz += rz; }
     if (inp.down('KeyA') || inp.down('ArrowLeft')) { mx -= rx; mz -= rz; }
+    // analog stick: direction plus how far it is pushed (gentle push = walk)
+    let mag = 1;
+    if (!mx && !mz && (inp.pad.lx || inp.pad.ly)) {
+      const sx = inp.pad.lx, sy = -inp.pad.ly;
+      mx = fx * sy + rx * sx; mz = fz * sy + rz * sx;
+      mag = Math.min(1, Math.hypot(sx, sy));
+    }
     const len = Math.hypot(mx, mz);
-    this.aiming = inp.mouse.right && !wep.melee;
+    this.aiming = inp.aimHeld && !wep.melee;
+    if (inp.padAimPressed && this.aiming) this.aimAssist();
     const sprint = inp.down('ShiftLeft') || inp.down('ShiftRight');
-    const spd = this.aiming ? 2.6 : sprint ? 7.8 : 4.2;
+    const spd = (this.aiming ? 2.6 : sprint ? 7.8 : 4.2) * (mag < 0.55 && !sprint ? Math.max(0.35, mag / 0.55) : 1);
     let tvx = 0, tvz = 0;
     if (len > 0) { tvx = (mx / len) * spd; tvz = (mz / len) * spd; }
     if (this.knockT > 0) { this.knockT -= dt; tvx = this.vx; tvz = this.vz; }
@@ -143,14 +154,14 @@ export class Player {
     const L = WORLD_LIMIT - 1;
     this.x = clamp(this.x, -L, L); this.z = clamp(this.z, -L, L);
 
-    const shooting = inp.mouse.left && !wep.melee;
+    const shooting = inp.fireHeld && !wep.melee;
     if (this.aiming || shooting || this.shootPoseT > 0) this.heading = dampAngle(this.heading, cam.yaw, 25, dt);
     else if (len > 0) this.heading = dampAngle(this.heading, Math.atan2(tvx, tvz), 12, dt);
 
     this.fireCd -= dt;
     this.punchT -= dt;
     this.shootPoseT -= dt;
-    if (inp.mouse.left && this.fireCd <= 0 && (wep.auto || inp.mouse.leftPressed)) this.fire();
+    if (inp.fireHeld && this.fireCd <= 0 && (wep.auto || inp.firePressed)) this.fire();
 
     if (inp.hit('KeyF')) this.tryEnter();
 
@@ -161,6 +172,30 @@ export class Player {
     this.model.userData.gun.visible = !wep.melee;
     this.model.position.set(this.x, this.y, this.z);
     this.model.rotation.y = this.heading;
+  }
+
+  // controller aim assist: when the aim trigger is pulled, snap to the closest target near the crosshair
+  aimAssist() {
+    const g = this.g, cam = g.camRig;
+    const eye = { x: this.x, y: this.y + 1.5, z: this.z };
+    const cands = [];
+    for (const p of g.peds.list) if (p.state !== 'dead') cands.push({ x: p.x, y: p.y + 1.2, z: p.z, pri: p.kind === 'civ' ? 1 : 0 });
+    if (g.net && g.net.online) for (const r of g.net.targets()) cands.push({ x: r.x, y: r.y + 1.2, z: r.z, pri: 0 });
+    let best = null, bestScore = Infinity;
+    for (const c of cands) {
+      const dx = c.x - eye.x, dy = c.y - eye.y, dz = c.z - eye.z, d = Math.hypot(dx, dy, dz);
+      if (d < 1.5 || d > 45) continue;
+      const ang = Math.acos(Math.min(1, (dx * cam.dir.x + dy * cam.dir.y + dz * cam.dir.z) / d));
+      if (ang > 0.4) continue;
+      if (!g.colliders.lineOfSight(eye.x, eye.y, eye.z, c.x, c.y, c.z)) continue;
+      const score = ang * 2 + d / 45 + c.pri * 0.6; // prefer cops and gangs over bystanders
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    if (!best) return;
+    const dx = best.x - eye.x, dy = best.y - eye.y, dz = best.z - eye.z;
+    cam.yaw = Math.atan2(dx, dz);
+    cam.pitch = -Math.atan2(dy, Math.hypot(dx, dz));
+    cam.mouseT = 0;
   }
 
   collideVehicles() {
@@ -220,6 +255,8 @@ export class Player {
     fireWeapon(g, this, this.weapon, { x: o.x, y: o.y, z: o.z }, dir, muzzle, { tMin });
     if (g.net) g.net.sendShot(this.weapon, o, dir, muzzle, tMin);
     cam.kick(this.weapon === 'shotgun' ? 0.035 : this.weapon === 'smg' ? 0.006 : 0.015);
+    if (this.weapon === 'shotgun') g.input.rumble(0.7, 0.5, 140);
+    else g.input.rumble(0.1, this.weapon === 'smg' ? 0.25 : 0.4, this.weapon === 'smg' ? 45 : 80);
     if (this.ammo[this.weapon] <= 0) this.cycleWeapon(-1);
   }
 
