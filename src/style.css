@@ -114,6 +114,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #000; colo
 .pause-inner h2 { font: 42px Impact, sans-serif; letter-spacing: 6px; margin-bottom: 10px; }
 #bigmap { width: min(70vh, 640px); height: min(70vh, 640px); border: 3px solid #222; border-radius: 6px; background: #24506b; }
 .legend { margin-top: 8px; display: flex; gap: 16px; justify-content: center; font-size: 14px; color: #ccc; }
+.online .legend .solo { display: none; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
 .pause-inner p { margin-top: 10px; color: #bbb; }
 

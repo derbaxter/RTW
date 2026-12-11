@@ -248,6 +248,7 @@ class Game {
       const code = hashRoom() || randomRoomCode();
       if (location.hash !== '#room=' + code) history.replaceState(null, '', '#room=' + code);
       this.net.join(code);
+      document.body.classList.add('online');
       document.getElementById('netpanel').classList.remove('hidden');
       document.getElementById('invite').value = this.net.inviteLink();
       go();

@@ -213,6 +213,9 @@ export class Missions {
 
   total() { return this.progress.dex + this.progress.rose + this.progress.kade; }
 
+  // story jobs are solo only: online play is reserved for its own mode
+  get enabled() { return !this.g.net.online; }
+
   // ---- helpers used by mission setups
   spawnCar(m, type, s, color) {
     const v = this.g.vehicles.spawnCar(type, s.x, s.z, s.heading ?? 0, color);
@@ -339,6 +342,11 @@ export class Missions {
   update(dt) {
     const g = this.g, pl = g.player;
     const t = g.time;
+    if (!this.enabled) {
+      if (this.active) this.cleanup();
+      for (const ct of this.contacts) ct.mesh.visible = false;
+      return;
+    }
     for (const ct of this.contacts) {
       ct.unlocked = !ct.unlock || ct.unlock();
       ct.mesh.visible = ct.unlocked && !this.active;
@@ -438,6 +446,7 @@ export class Missions {
 
   blips() {
     const out = [];
+    if (!this.enabled) return out;
     if (!this.active) {
       for (const ct of this.contacts) {
         if (ct.unlocked) out.push({ x: ct.pos.x, z: ct.pos.z, c: '#' + ct.color.toString(16).padStart(6, '0'), r: 7, label: ct.letter, sticky: true });
