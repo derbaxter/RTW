@@ -1,4 +1,4 @@
-import { Vehicle } from './vehicle.js';
+import { Vehicle, WheelPool } from './vehicle.js';
 import { CELL, HALF, LANE, ROAD, clampNode } from './city.js';
 import { clamp, pick, rand, wrapAngle } from './util.js';
 
@@ -245,6 +245,7 @@ export class VehicleManager {
     this.g = g;
     this.list = [];
     this.spawnCd = 0;
+    this.wheels = new WheelPool(g.scene);
   }
 
   add(v) { this.list.push(v); this.g.scene.add(v.mesh); return v; }

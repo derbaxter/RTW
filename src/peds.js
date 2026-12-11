@@ -1,4 +1,4 @@
-import { createHumanoid, animateHumanoid, setDead } from './humanoid.js';
+import { createHumanoid, animateHumanoid, setDead, humanoidLOD } from './humanoid.js';
 import { BLOCKS, CELL, HALF } from './city.js';
 import { clamp, damp, dampAngle, rand, randInt, pick } from './util.js';
 import { fireWeapon } from './weapons.js';
@@ -319,6 +319,8 @@ export class PedManager {
 
   update(dt) {
     for (const p of this.list) p.update(dt);
+    const cam = this.g.camera.position;
+    for (const p of this.list) humanoidLOD(p.model, Math.hypot(p.x - cam.x, p.z - cam.z));
     this.vehicleHits();
     this.manage(dt);
   }

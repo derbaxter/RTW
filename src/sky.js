@@ -98,7 +98,8 @@ export class Sky {
     this.envScene.add(this.envDome);
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.envRT = null;
-    this.envT = 0;
+    this.envT = 0;          // seconds since the reflection map was last rebuilt
+    this.envSnap = null;    // sky state it was built from
 
     const starGeo = new THREE.BufferGeometry();
     const pts = [];
@@ -175,8 +176,18 @@ export class Sky {
     headlightMat.emissiveIntensity = 0.6 + this.night * 4;
     beamMat.opacity = this.night * 0.45;
 
-    this.envT -= dt;
-    if (this.envT <= 0 || !this.envRT) { this.envT = 2.5; this.updateEnv(); }
+    // Rebuilding the reflection map costs a noticeable hitch, so only do it when the sky has
+    // visibly changed (dawn/dusk), or every minute at most otherwise.
+    this.envT += dt;
+    const snap = [U.top.value.r, U.top.value.g, U.top.value.b, U.hor.value.r, U.hor.value.g, U.hor.value.b,
+      U.sunColor.value.r, U.sunColor.value.g, U.sunColor.value.b, U.sunDir.value.y, this.night];
+    let diff = Infinity;
+    if (this.envSnap) { diff = 0; for (let i = 0; i < snap.length; i++) diff += Math.abs(snap[i] - this.envSnap[i]); }
+    if (!this.envRT || (this.envT > 4 && diff > 0.12) || (this.envT > 60 && diff > 0.01)) {
+      this.envT = 0;
+      this.envSnap = snap;
+      this.updateEnv();
+    }
   }
 
   clockString() {

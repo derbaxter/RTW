@@ -64,6 +64,7 @@ Controllers also vibrate for gunfire, hits, crashes and explosions (Chrome and E
 - **Jobs**: 8 story jobs from 3 contacts (Dex, Auntie Rose, Kade), then endless odd jobs. Walk into a glowing marker to start one.
 - **Day/night cycle**: a full day takes 24 real minutes.
 - **Radio**: three synthesized stations. All audio is generated with WebAudio, so there are no asset files.
+- **Graphics settings**: Auto, High, Medium or Low on the pause screen. Auto steps quality down by itself on slower computers.
 - **Saving**: money, ammo and job progress are saved to localStorage.
 
 ## Code map

@@ -20,6 +20,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 const SAVE_KEY = 'rtw-save-v1';
+const QUALITY = ['High', 'Medium', 'Low'];
 
 class Game {
   constructor() {
@@ -73,6 +74,7 @@ class Game {
     this.setupUI();
 
     this.setupPost();
+    this.setupQuality();
     this.clock = new THREE.Clock();
     addEventListener('resize', () => {
       this.camera.aspect = innerWidth / innerHeight;
@@ -95,6 +97,61 @@ class Game {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.3, 0.35, 0.9);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
+  }
+
+  // ---- graphics quality. High: 1.5x res, bloom, 2x MSAA. Medium: 1x res, bloom, 4x MSAA.
+  // Low: 0.8x res, no bloom, no sun shadows. (4x MSAA at 1.5x res was the GPU bottleneck.)
+  setupQuality() {
+    let s = 'auto';
+    try { s = localStorage.getItem('rtw-quality') || 'auto'; } catch { /* storage unavailable */ }
+    this.qSetting = QUALITY.includes(s) || s === 'auto' ? s : 'auto';
+    this.qWin = { warm: 6, sum: 0, n: 0, bad: 0 };
+    this.applyQuality(this.qSetting === 'auto' ? 0 : QUALITY.indexOf(this.qSetting));
+    const btn = document.getElementById('gfx');
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const order = ['auto', ...QUALITY];
+      this.qSetting = order[(order.indexOf(this.qSetting) + 1) % order.length];
+      try { localStorage.setItem('rtw-quality', this.qSetting); } catch { /* storage unavailable */ }
+      this.qWin = { warm: 6, sum: 0, n: 0, bad: 0 };
+      this.applyQuality(this.qSetting === 'auto' ? 0 : QUALITY.indexOf(this.qSetting));
+    });
+  }
+
+  applyQuality(level) {
+    this.qLevel = level;
+    const pr = level === 0 ? Math.min(devicePixelRatio, 1.5) : level === 1 ? 1 : 0.8;
+    const samples = level === 1 ? 4 : 2;
+    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (rt.samples !== samples) { rt.samples = samples; rt.dispose(); }
+    }
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(innerWidth, innerHeight);
+    this.composer.setPixelRatio(pr);
+    this.composer.setSize(innerWidth, innerHeight);
+    this.bloom.enabled = level < 2;
+    this.sky.sun.castShadow = level < 2;
+    const btn = document.getElementById('gfx');
+    if (btn) btn.textContent = `Graphics: ${this.qSetting === 'auto' ? `Auto (${QUALITY[level]})` : QUALITY[level]}`;
+  }
+
+  // in Auto, step quality down when frames stay slow (below ~45 fps) for two 3-second windows
+  watchFrameRate(raw) {
+    if (this.qSetting !== 'auto' || this.paused || !this.started || document.hidden || this.qLevel >= 2) return;
+    const w = this.qWin;
+    if (w.warm > 0) { w.warm -= raw; return; }
+    if (raw > 0.25) return; // ignore one-off stalls (tab switch, garbage collection)
+    w.sum += raw; w.n++;
+    if (w.sum < 3) return;
+    const avg = w.sum / w.n;
+    w.sum = 0; w.n = 0;
+    if (avg > 0.022) {
+      if (++w.bad >= 2) {
+        this.applyQuality(this.qLevel + 1);
+        this.hud.toast(`Graphics: ${QUALITY[this.qLevel]}`);
+        this.qWin = { warm: 4, sum: 0, n: 0, bad: 0 };
+      }
+    } else w.bad = 0;
   }
 
   setupUI() {
@@ -295,7 +352,9 @@ class Game {
 
   // ------------------------------------------------------------ loop
   frame() {
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const raw = this.clock.getDelta();
+    const dt = Math.min(raw, 0.05);
+    this.watchFrameRate(raw);
     this.input.pollPad();
     // Start or A on a controller resumes from the pause map
     if (this.started && this.paused && (this.input.padHit(9) || this.input.padHit(0))) {
@@ -304,6 +363,7 @@ class Game {
     }
     if (!this.paused) this.update(dt);
     else if (this.started) this.net.update(dt); // keep online peers in sync behind the pause map
+    this.vehicles.wheels.sync(this.vehicles.list, this.camera.position);
     const n = this.sky.night;
     this.bloom.strength = 0.15 + n * 0.3;
     this.bloom.threshold = 0.95 - n * 0.2;

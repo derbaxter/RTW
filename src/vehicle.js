@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, pick } from './util.js';
 import { WORLD_LIMIT } from './city.js';
-import { mat as humanMat } from './humanoid.js';
+import { bodyPart } from './humanoid.js';
 import { beamTexture } from './textures.js';
 
 // cab: [cabin length fraction, cabin centre offset fraction], ws/rw: windshield / rear window run (m)
@@ -20,9 +20,8 @@ export const CAR_TYPES = {
 const tireMat = new THREE.MeshStandardMaterial({ color: 0x121212, roughness: 0.85, side: THREE.DoubleSide });
 const rimMat = new THREE.MeshStandardMaterial({ color: 0xcfd2d6, metalness: 1, roughness: 0.25 });
 const glassMat = new THREE.MeshStandardMaterial({ color: 0x10181f, metalness: 0.9, roughness: 0.06 });
-const trimMat = new THREE.MeshStandardMaterial({ color: 0x161616, roughness: 0.55 });
+const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }); // trim + plate, coloured per vertex
 const whiteMat = new THREE.MeshPhysicalMaterial({ color: 0xf2f2f2, metalness: 0.2, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });
-const plateMat = new THREE.MeshStandardMaterial({ color: 0xe8e4d0, roughness: 0.5 });
 export const headlightMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff1c4, emissiveIntensity: 0.5, roughness: 0.1 });
 const charMat = new THREE.MeshStandardMaterial({ color: 0x161412, roughness: 1 });
 const taxiSignMat = new THREE.MeshStandardMaterial({ color: 0xffe27a, emissive: 0xffcc33, emissiveIntensity: 0.6 });
@@ -109,14 +108,14 @@ function tireGeo() {
   for (let i = 0; i <= 4; i++) { const a = -Math.PI / 2 + (i / 4) * (Math.PI / 2); pts.push(new THREE.Vector2(r1 - c + Math.cos(a) * c, -w + c + Math.sin(a) * c)); }
   for (let i = 0; i <= 4; i++) { const a = (i / 4) * (Math.PI / 2); pts.push(new THREE.Vector2(r1 - c + Math.cos(a) * c, w - c + Math.sin(a) * c)); }
   pts.push(new THREE.Vector2(r0, w));
-  const g = new THREE.LatheGeometry(pts, 28);
+  const g = new THREE.LatheGeometry(pts, 20);
   g.rotateZ(Math.PI / 2);
   return g;
 }
 
 function rimGeo() {
   const parts = [];
-  const disc = new THREE.CylinderGeometry(0.235, 0.235, 0.16, 24); disc.rotateZ(Math.PI / 2); parts.push(disc);
+  const disc = new THREE.CylinderGeometry(0.235, 0.235, 0.16, 16); disc.rotateZ(Math.PI / 2); parts.push(disc);
   for (let i = 0; i < 5; i++) {
     const sp = new THREE.BoxGeometry(0.22, 0.05, 0.44);
     sp.rotateX((i / 5) * Math.PI);
@@ -131,8 +130,8 @@ const TIRE = tireGeo(), RIM = rimGeo();
 const rb = (w, h, d, r = 0.03) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001));
 const HEAD = rb(0.44, 0.15, 0.1, 0.045), TAIL = rb(0.48, 0.12, 0.08, 0.035), MIRROR = rb(0.18, 0.1, 0.12, 0.035), PLATE = rb(0.44, 0.13, 0.03, 0.01);
 const BEAM = new THREE.PlaneGeometry(3.4, 10); BEAM.rotateX(-Math.PI / 2);
-const DUMMY_TORSO = new THREE.CapsuleGeometry(0.2, 0.28, 4, 10); DUMMY_TORSO.translate(0, 0.32, 0);
-const DUMMY_HEAD = new THREE.SphereGeometry(0.135, 14, 10); DUMMY_HEAD.translate(0, 0.78, 0);
+const DUMMY_TORSO = new THREE.CapsuleGeometry(0.2, 0.28, 3, 8); DUMMY_TORSO.translate(0, 0.32, 0);
+const DUMMY_HEAD = new THREE.SphereGeometry(0.135, 10, 8); DUMMY_HEAD.translate(0, 0.78, 0);
 
 const typeGeo = new Map();
 function geoFor(type, t) {
@@ -185,55 +184,95 @@ function geoFor(type, t) {
   return G;
 }
 
+// Static car parts are merged into one mesh per material (cached per car type), so a car is
+// ~6 draw calls instead of ~26. Wheels are drawn for all cars at once by WheelPool.
+const _col = new THREE.Color();
+function prep(geo, x, y, z, color) {
+  let g = geo.index ? geo.toNonIndexed() : geo.clone();
+  for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+  g.translate(x, y, z);
+  if (color !== undefined) {
+    const n = g.attributes.position.count, a = new Float32Array(n * 3);
+    _col.setHex(color);
+    for (let i = 0; i < n; i++) { a[i * 3] = _col.r; a[i * 3 + 1] = _col.g; a[i * 3 + 2] = _col.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  }
+  return g;
+}
+
+const mergedCache = new Map();
+function mergedFor(type, t) {
+  let M = mergedCache.get(type);
+  if (M) return M;
+  const G = geoFor(type, t);
+  const W = t.wid, L = t.len, H = t.h, h = L / 2;
+  const L2 = { paint: [], glass: [], trim: [], white: [], head: [], tail: [], red: [], blue: [], taxi: [] };
+  const TRIM = 0x161616;
+  L2.paint.push(prep(G.lower, 0, 0, 0));
+  L2.glass.push(prep(G.glass, 0, 0, 0));
+  if (G.sideGlass) L2.glass.push(prep(G.sideGlass, 0, 0, 0));
+  if (G.roof) L2.paint.push(prep(G.roof, 0, 0, 0));
+  if (G.pillar) L2.paint.push(prep(G.pillar, 0, 0, 0));
+  if (G.doors) L2.white.push(prep(G.doors, 0, 0, 0));
+  L2.trim.push(prep(G.bumper, 0, 0.36, h + BEV - 0.04, TRIM));
+  L2.trim.push(prep(G.bumper, 0, 0.36, -h - BEV + 0.04, TRIM));
+  L2.trim.push(prep(G.grille, 0, G.headY - 0.02, h + BEV - 0.01, TRIM));
+  L2.trim.push(prep(PLATE, 0, 0.5, -h - BEV - 0.01, 0xe8e4d0));
+  for (const sx of [-1, 1]) {
+    L2.head.push(prep(HEAD, sx * (W / 2 - 0.34), G.headY, h + BEV - 0.03));
+    L2.tail.push(prep(TAIL, sx * (W / 2 - 0.32), G.headY + 0.04, -h - BEV + 0.02));
+    L2.paint.push(prep(MIRROR, sx * (W / 2 + 0.06), G.mirrorY, G.mirrorZ));
+  }
+  if (t.police) {
+    const c = G.cab;
+    L2.trim.push(prep(rb(W * 0.72, 0.08, 0.3, 0.03), 0, H + 0.03, c.cabZ, TRIM));
+    L2.red.push(prep(rb(W * 0.32, 0.12, 0.26, 0.04), -W * 0.18, H + 0.11, c.cabZ));
+    L2.blue.push(prep(rb(W * 0.32, 0.12, 0.26, 0.04), W * 0.18, H + 0.11, c.cabZ));
+  }
+  if (t.taxi) L2.taxi.push(prep(rb(0.75, 0.22, 0.32, 0.05), 0, H + 0.1, G.cab.cabZ));
+  if (t.spoiler) {
+    L2.paint.push(prep(rb(W * 0.94, 0.05, 0.34, 0.02), 0, G.yb + 0.3, -h + 0.28));
+    for (const sx of [-1, 1]) L2.trim.push(prep(rb(0.06, 0.26, 0.12, 0.02), sx * W * 0.35, G.yb + 0.15, -h + 0.28, TRIM));
+  }
+  if (t.scoop) L2.trim.push(prep(rb(0.62, 0.14, 0.9, 0.05), 0, G.yb + 0.1, L * 0.26, TRIM));
+  M = {};
+  for (const k in L2) if (L2[k].length) M[k] = mergeGeometries(L2[k]);
+  mergedCache.set(type, M);
+  return M;
+}
+
 function buildCar(type, t, color) {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
-  const parts = [];
-  const add = (geo, m, x, y, z, parent = body, shadow = false) => {
+  const G = geoFor(type, t), M = mergedFor(type, t);
+  const W = t.wid, H = t.h, h = t.len / 2;
+  const parts = [], casters = [];
+  const add = (geo, m, shadow = false) => {
+    if (!geo) return null;
     const mesh = new THREE.Mesh(geo, m);
-    mesh.position.set(x, y, z);
     mesh.castShadow = shadow;
-    parent.add(mesh);
+    body.add(mesh);
     parts.push(mesh);
+    if (shadow) casters.push(mesh);
     return mesh;
   };
-  const G = geoFor(type, t);
-  const W = t.wid, L = t.len, H = t.h, h = L / 2;
-  const pm = paint(color);
-  add(G.lower, pm, 0, 0, 0, body, true);
-  add(G.glass, glassMat, 0, 0, 0, body, true);
-  if (G.sideGlass) add(G.sideGlass, glassMat, 0, 0, 0);
-  if (G.roof) add(G.roof, pm, 0, 0, 0);
-  if (G.pillar) add(G.pillar, pm, 0, 0, 0);
-  if (G.doors) add(G.doors, whiteMat, 0, 0, 0);
-  add(G.bumper, trimMat, 0, 0.36, h + BEV - 0.04);
-  add(G.bumper, trimMat, 0, 0.36, -h - BEV + 0.04);
-  add(G.grille, trimMat, 0, G.headY - 0.02, h + BEV - 0.01);
-  add(PLATE, plateMat, 0, 0.5, -h - BEV - 0.01);
   const tailMat = new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff1a1a, emissiveIntensity: 0.6, roughness: 0.2 });
-  for (const sx of [-1, 1]) {
-    add(HEAD, headlightMat, sx * (W / 2 - 0.34), G.headY, h + BEV - 0.03);
-    add(TAIL, tailMat, sx * (W / 2 - 0.32), G.headY + 0.04, -h - BEV + 0.02);
-    add(MIRROR, pm, sx * (W / 2 + 0.06), G.mirrorY, G.mirrorZ);
-  }
+  add(M.paint, paint(color), true);
+  add(M.glass, glassMat, true);
+  add(M.trim, trimMat);
+  add(M.white, whiteMat);
+  add(M.head, headlightMat);
+  add(M.tail, tailMat);
+  add(M.taxi, taxiSignMat);
   let bar = null;
   if (t.police) {
-    const c = G.cab;
-    add(rb(W * 0.72, 0.08, 0.3, 0.03), trimMat, 0, H + 0.03, c.cabZ);
     const red = new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff1010, emissiveIntensity: 0.2, roughness: 0.2 });
     const blue = new THREE.MeshStandardMaterial({ color: 0x000040, emissive: 0x1a4dff, emissiveIntensity: 0.2, roughness: 0.2 });
-    add(rb(W * 0.32, 0.12, 0.26, 0.04), red, -W * 0.18, H + 0.11, c.cabZ);
-    add(rb(W * 0.32, 0.12, 0.26, 0.04), blue, W * 0.18, H + 0.11, c.cabZ);
+    add(M.red, red); add(M.blue, blue);
     bar = [red, blue];
   }
-  if (t.taxi) add(rb(0.75, 0.22, 0.32, 0.05), taxiSignMat, 0, H + 0.1, G.cab.cabZ);
-  if (t.spoiler) {
-    add(rb(W * 0.94, 0.05, 0.34, 0.02), pm, 0, G.yb + 0.3, -h + 0.28);
-    for (const sx of [-1, 1]) add(rb(0.06, 0.26, 0.12, 0.02), trimMat, sx * W * 0.35, G.yb + 0.15, -h + 0.28);
-  }
-  if (t.scoop) add(rb(0.62, 0.14, 0.9, 0.05), trimMat, 0, G.yb + 0.1, L * 0.26);
-  // wheels
+  // wheels: transforms only; the tyre and rim meshes are drawn by WheelPool
   const wheels = [];
   const wx = W / 2 - 0.16;
   for (const [sx, sz] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
@@ -242,13 +281,10 @@ function buildCar(type, t, color) {
     body.add(pivot);
     const spin = new THREE.Group();
     pivot.add(spin);
-    const tire = new THREE.Mesh(TIRE, tireMat); tire.castShadow = true; spin.add(tire);
-    spin.add(new THREE.Mesh(RIM, rimMat));
     wheels.push({ pivot, spin, front: sz > 0 });
   }
-  // driver dummy (left seat)
-  const dummy = new THREE.Group();
-  dummy.add(new THREE.Mesh(DUMMY_TORSO, humanMat(0x3d4450)), new THREE.Mesh(DUMMY_HEAD, humanMat(0xc68642)));
+  // driver dummy (left seat), one merged mesh
+  const dummy = bodyPart('car-driver', [[DUMMY_TORSO, 0x3d4450], [DUMMY_HEAD, 0xc68642]]);
   dummy.position.set(W * 0.22, H - 1.02, (G.cab ? G.cab.cabZ + 0.15 : h - 1.7));
   dummy.visible = false;
   body.add(dummy);
@@ -257,7 +293,44 @@ function buildCar(type, t, color) {
   beam.position.set(0, 0.04, h + 5.2);
   beam.renderOrder = 1;
   root.add(beam);
-  return { root, body, wheels, tailMat, bar, dummy, parts, beam };
+  return { root, body, wheels, tailMat, bar, dummy, parts, casters, beam };
+}
+
+// All tyres and rims in the city as two instanced meshes (2 draw calls in total).
+export class WheelPool {
+  constructor(scene, max = 320) {
+    this.max = max;
+    this.tires = new THREE.InstancedMesh(TIRE, tireMat, max);
+    this.rims = new THREE.InstancedMesh(RIM, rimMat, max);
+    for (const m of [this.tires, this.rims]) {
+      m.frustumCulled = false;
+      m.count = 0;
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(m);
+    }
+    this.tires.castShadow = true;
+  }
+
+  // copy every visible wheel's transform; also switches car shadows by distance
+  sync(list, cam) {
+    let i = 0;
+    for (const v of list) {
+      if (v.removed) continue;
+      const d = Math.max(Math.abs(v.x - cam.x), Math.abs(v.z - cam.z));
+      const sh = d < 70;
+      if (v.shadowOn !== sh) { v.shadowOn = sh; for (const m of v.casters) m.castShadow = sh; }
+      if (d > 170) continue;
+      v.mesh.updateMatrixWorld(true);
+      for (const w of v.wheels) {
+        if (!w.spin.visible || i >= this.max) continue;
+        this.tires.setMatrixAt(i, w.spin.matrixWorld);
+        this.rims.setMatrixAt(i, w.spin.matrixWorld);
+        i++;
+      }
+    }
+    this.tires.count = this.rims.count = i;
+    this.tires.instanceMatrix.needsUpdate = this.rims.instanceMatrix.needsUpdate = true;
+  }
 }
 
 let VID = 0;
@@ -279,7 +352,7 @@ export class Vehicle {
     this.color = color ?? pick(this.t.colors);
     const b = buildCar(type, this.t, this.color);
     this.mesh = b.root; this.body = b.body; this.wheels = b.wheels; this.tailMat = b.tailMat;
-    this.bar = b.bar; this.dummy = b.dummy; this.parts = b.parts; this.beam = b.beam;
+    this.bar = b.bar; this.dummy = b.dummy; this.parts = b.parts; this.beam = b.beam; this.casters = b.casters;
     this.mesh.position.set(x, 0, z);
     this.mesh.rotation.y = heading;
   }
