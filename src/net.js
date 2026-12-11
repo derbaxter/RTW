@@ -9,6 +9,22 @@ import { WEAPONS, hitscan } from './weapons.js';
 import { wrapAngle } from './util.js';
 
 const APP_ID = 'run-this-world-rtw-v1';
+
+// TURN relay for players whose networks block direct connections (phone hotspots, CGNAT,
+// office/school Wi-Fi). Credentials come from VITE_TURN_* at build time (.env.local / CI secrets).
+function turnServers() {
+  const env = import.meta.env;
+  const host = env.VITE_TURN_HOST, username = env.VITE_TURN_USERNAME, credential = env.VITE_TURN_CREDENTIAL;
+  if (!host || !username || !credential) return [];
+  return [
+    `turn:${host}:80`,
+    `turn:${host}:80?transport=tcp`,
+    `turn:${host}:443`,
+    `turns:${host}:443?transport=tcp`,
+  ].map((urls) => ({ urls, username, credential }));
+}
+// ?relay forces every connection through TURN (for testing the relay).
+const FORCE_RELAY = new URLSearchParams(location.search).has('relay');
 const SEND_DT = 1 / 15;     // state packets per second
 const DELAY = 0.12;         // remote entities are drawn this far in the past (s)
 const COLORS = ['#2f7bd9', '#2fae5a', '#e0a020', '#8e44c9', '#16a5a5', '#d94f8a', '#e8e8e8', '#ff7a1a'];
@@ -90,6 +106,7 @@ export class Net {
     this.remotes = new Map();
     this.sendT = 0; this.clockT = 0;
     this.lastHitBy = null; this.lastHitT = -99;
+    this.failed = new Set();
     this.name = cleanName(localStorage.getItem('rtw-name') || 'Player' + Math.floor(10 + Math.random() * 90));
     this.statusEl = document.getElementById('netbar');
     this.feedEl = document.getElementById('feed');
@@ -108,7 +125,11 @@ export class Net {
   join(code) {
     if (this.room) return;
     this.code = code;
-    const room = joinRoom({ appId: APP_ID }, 'rtw-' + code);
+    const turn = turnServers();
+    const config = { appId: APP_ID };
+    if (turn.length) config.turnConfig = turn;
+    if (FORCE_RELAY) config.rtcConfig = { iceTransportPolicy: 'relay' };
+    const room = joinRoom(config, 'rtw-' + code);
     this.room = room;
     const mk = (ns, fn) => {
       const a = room.makeAction(ns);
@@ -125,13 +146,20 @@ export class Net {
     this.aDown = mk('down', this.onDown);
     this.aClk = mk('clk', this.onClock);
     room.onPeerJoin(({ peerId }) => {
+      this.failed.delete(peerId);
       this.remote(peerId);
       this.tx(this.aHi, this.hello(), peerId);
       if (this.isHost()) this.tx(this.aClk, this.clock(), peerId);
       this.status();
     });
     room.onPeerLeave(({ peerId }) => this.drop(peerId));
-    room.onError?.((e) => console.warn('[net] room error', e));
+    room.onError?.((e) => {
+      console.warn('[net] room error', e?.code, e?.message);
+      if (e?.code === 'peer-connect-failed' && e.peerId && !this.failed.has(e.peerId)) {
+        this.failed.add(e.peerId);
+        this.feed("Couldn't connect to a player: a network is blocking the connection");
+      }
+    });
     room.getSelf().then((s) => { this.selfId = s.peerId; }).catch(() => {});
     // tell the others right away instead of waiting for the connection to time out
     addEventListener('pagehide', () => { room.leave().catch(() => {}); });
