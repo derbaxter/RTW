@@ -7,8 +7,12 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
 
 - `npm run dev`: dev server on http://localhost:5173 (`window.game` is the Game instance)
 - `npm run build`: static build in `dist/` (relative asset paths via `vite.config.js` `base: './'`)
-- Multiplayer TURN credentials come from `VITE_TURN_HOST/USERNAME/CREDENTIAL`: `.env.local` locally (git-ignored),
-  GitHub repo secrets in CI. Without them online play still works, but only between networks that allow direct WebRTC.
+- Online rooms go through the relay server in `server/` when `VITE_RELAY_URL` is set (`wss://…`; GitHub repo
+  variable in CI), otherwise peer-to-peer. `cd server && npm install && npm start` runs it on ws://127.0.0.1:8787;
+  open the dev server with `?server=ws://localhost:8787` to use it (only local addresses are accepted there),
+  `?p2p` to skip it. `npm run load -- 64 20` in `server/` is a 64-player load test with behaviour checks.
+- P2P TURN credentials come from `VITE_TURN_HOST/USERNAME/CREDENTIAL`: `.env.local` locally (git-ignored),
+  GitHub repo secrets in CI. Without them P2P still works, but only between networks that allow direct WebRTC.
 
 ## Code map (src/)
 
@@ -35,11 +39,14 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
   person: 34 people crowded close with shadows cost ~1 ms GPU on High (no measurable change from the 11k version, 2026-12-13). Shapes (cached by flags, `prebuildShapes()` at load)
   are separate from colours (per-look palette), so a new look only fills a colour buffer (~1.3 ms).
 - `player.js`, `camera.js`, `input.js` (keyboard/mouse + Gamepad API mapping), `weapons.js` (hitscan), `wanted.js`, `missions.js`, `hud.js`, `fx.js`, `audio.js` (all WebAudio, no asset files).
-- `net.js`: P2P multiplayer (Trystero 0.27 / Nostr signalling + Metered TURN). Each client owns its own player and the car it drives;
+- `net.js`: multiplayer over one of two transports with the same room API: `relay.js` (WebSocket to `server/relay.mjs`,
+  rooms of up to 64, reconnects keep the player's id via a per-tab key) or P2P (Trystero 0.27 / Nostr signalling + Metered
+  TURN; also the fallback when the relay can't be reached). Each client owns its own player and the car it drives;
   ambient traffic, peds, police and missions are local. Remote cars are "ghost" `Vehicle`s with `v.remote = peerId` (no local physics,
   `damage()` ignored); damage is applied by the victim via `hit` messages; car explosions broadcast `boom` by `v.netId`.
 - `standup.js`: the online mode (story missions are solo only). Everyone races to a "daily stand-up" spot; roll call completes
-  when the whole room is there; the host starts the next round once every player has voted ready (N / d-pad up). The spot comes
+  when 75% of the room is there; the host starts the next round once 75% of the room has voted ready (N / d-pad up). The roll
+  call panel goes compact from 11 people and is capped to the window height (overflow collapses into "+N more"). The spot comes
   from hash(room code, round), so it needs no sync; `rnd` carries the round number (host), `arr` each player's own travel time,
   `vote` each player's ready flag.
 
@@ -70,7 +77,9 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
   the loop (`game.renderer.setAnimationLoop(null)`) and step manually: `game.input.pollPad(); game.update(1/30); game.input.endFrame()`.
 - Start a game: `await game.ready; game.input.free = true; document.getElementById('play').click()` (or `play-online` with `#room=CODE` in the URL).
 - Background pages get no requestAnimationFrame, so in two-page multiplayer tests drive each page with `setInterval` calling `game.update`.
-- `?relay` in the URL forces all WebRTC through TURN (verifies the relay credentials).
+- `?relay` in the URL forces all WebRTC through TURN (verifies the TURN credentials; unrelated to the relay server).
+- Crowds without browsers: Node clients that speak the relay protocol (`hello`, then `hi` and `st` packets) show up as real
+  remote players in a browser joined with `?server=`. 63 of them in view cost ~2 ms GPU on High on the M2 (2026-12-13).
 - Controller tests: override `navigator.getGamepads` with a fake standard-mapping pad object.
 - For visual checks, use the user's Chrome (claude-in-chrome) and set `game.sky.time` for day/night.
   `game.look.uniforms.debugAO.value = 1` shows the AO buffer.

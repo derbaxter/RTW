@@ -29,6 +29,8 @@ jobs:
           VITE_TURN_HOST: ${{ secrets.VITE_TURN_HOST }}
           VITE_TURN_USERNAME: ${{ secrets.VITE_TURN_USERNAME }}
           VITE_TURN_CREDENTIAL: ${{ secrets.VITE_TURN_CREDENTIAL }}
+          # wss:// address of the relay server (repo variable); unset = peer-to-peer only
+          VITE_RELAY_URL: ${{ vars.VITE_RELAY_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

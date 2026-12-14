@@ -1,0 +1,16 @@
+{
+  "name": "rtw-relay",
+  "private": true,
+  "version": "1.0.0",
+  "description": "WebSocket relay for Run This World online rooms",
+  "type": "module",
+  "main": "relay.mjs",
+  "scripts": {
+    "start": "node relay.mjs",
+    "load": "node loadtest.mjs"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "ws": "^8.23.2"
+  }
+}

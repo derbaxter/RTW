@@ -1,11 +1,11 @@
 // Online mode: the stand-up race. Every round the room gets one meeting spot far from where players
-// start; everyone races there, and once the whole room has made it the roll call for the daily
-// stand-up is complete. The next stand-up moves somewhere else across town only once every player
-// has said they're ready for it (N / d-pad up).
+// start; everyone races there, and once 3 in 4 of the room have made it the roll call for the daily
+// stand-up is complete. The next stand-up moves somewhere else across town once 3 in 4 players
+// have said they're ready for it (N / d-pad up), so a player who walked away can't hold up the room.
 //
 // No authority is needed for the spot: it is derived from the room code and the round number, so
 // every client picks the same one. Votes are broadcast; the host (oldest player) starts the next round
-// when everyone in the room has voted.
+// when QUORUM of the room has voted.
 // Each player reports their own travel time; everyone sorts the roll call by those times.
 import * as THREE from 'three';
 import { BLOCKS, districtAt } from './city.js';
@@ -13,6 +13,8 @@ import { BLOCKS, districtAt } from './city.js';
 const RADIUS = 10;        // how close counts as "at the stand-up" (m)
 const MIN_DIST = 330;     // a new spot is at least this far from where the round starts (m)
 const COLOR = '#7dff9a';
+const QUORUM = 0.75;       // share of the room that must arrive (roll call) and then vote ready (next stand-up)
+const quorum = (n) => Math.ceil(n * QUORUM - 1e-9);
 
 function hash(s) {
   let h = 2166136261;
@@ -22,6 +24,12 @@ function hash(s) {
 const ord = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
 const clock = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+// "<b>A</b>, <b>B</b>, <b>C</b> +4 more": keeps HUD lines short in a big room
+const nameList = (ps, max = 4) => ps.slice(0, max).map((p) => `<b>${esc(p.name)}</b>`).join(', ')
+  + (ps.length > max ? ` +${ps.length - max} more` : '');
+// roll call panel geometry (px, must match #rollcall in style.css)
+const PANEL_TOP = 216, PANEL_BOTTOM = 136, PANEL_PAD = 18; // clear of the top-right HUD and the toast
+const ROW_H = 21, HEAD_H = 24, ROW_H_SMALL = 16, HEAD_H_SMALL = 20, SMALL_FROM = 11;
 
 export class Standup {
   constructor(g) {
@@ -175,15 +183,17 @@ export class Standup {
 
     const people = this.people();
     const missing = people.filter((p) => p.t == null);
-    // a player joining late reopens the roll call until they get there too
-    this.complete = !missing.length;
+    const hereN = people.length - missing.length, hereNeed = quorum(people.length);
+    // players joining late can reopen the roll call until enough of them get there too
+    this.complete = hereN >= hereNeed;
     const key = g.btn('D-pad ↑', 'D-pad ↑', 'N');
     if (this.complete && !this.announced) {
       this.announced = true;
-      const order = people.slice().sort((a, b) => a.t - b.t);
+      const order = people.filter((p) => p.t != null).sort((a, b) => a.t - b.t);
       const sub = order.length === 1
         ? 'Just you today. Invite the team from the pause screen (M).'
-        : order.map((p, i) => `${i + 1}. ${esc(p.name)} <b>${clock(p.t)}</b>`).join(' · ');
+        : order.slice(0, 10).map((p, i) => `${i + 1}. ${esc(p.name)} <b>${clock(p.t)}</b>`).join(' · ')
+          + (order.length > 10 ? ` · +${order.length - 10} more` : '');
       g.hud.big('Roll call complete', `${sub}<br>Press <b>${key}</b> when you're ready to move the stand-up.`, 7, COLOR);
       g.audio.fanfare(true);
     }
@@ -194,19 +204,22 @@ export class Standup {
       g.audio.pickup();
       this.uiT = 0;
     }
-    const waiting = people.filter((p) => !p.ready);
-    if (this.complete && !waiting.length && net.isHost()) { this.begin(this.round + 1); this.sendRound(); return; }
+    const readyN = people.filter((p) => p.ready).length;
+    const need = quorum(people.length);
+    if (this.complete && readyN >= need && net.isHost()) { this.begin(this.round + 1); this.sendRound(); return; }
 
     this.uiT -= dt;
     if (this.uiT > 0) return;
     this.uiT = 0.25;
     const mine = this.arr.get('me');
     let obj;
-    const ready = `${people.length - waiting.length}/${people.length} ready`;
-    if (this.complete && !this.votes.has('me')) obj = `Roll call complete. Press <b>${key}</b> when you're ready for the next stand-up · ${ready}`;
-    else if (this.complete) obj = `You're ready. Waiting on ${waiting.map((p) => `<b>${esc(p.name)}</b>`).join(', ')} · ${ready} · ${key} to take it back`;
+    const ready = `${readyN}/${people.length} ready` + (need < people.length ? `, ${need} needed` : '');
+    const late = mine == null ? ` (you're ${Math.round(Math.hypot(P.x - s.x, P.z - s.z))}&nbsp;m away)` : '';
+    if (this.complete && !this.votes.has('me')) obj = `Roll call complete${late}. Press <b>${key}</b> when you're ready for the next stand-up · ${ready}`;
+    else if (this.complete) obj = `You're ready · ${ready} · ${key} to take it back`;
     else if (mine == null) obj = `Race to the <b>daily stand-up</b> in ${s.name} · ${Math.round(Math.hypot(P.x - s.x, P.z - s.z))}&nbsp;m`;
-    else obj = `You're at the stand-up. Waiting on ${missing.map((p) => `<b>${esc(p.name)}</b>`).join(', ')}`;
+    else obj = `You're at the stand-up. Waiting on ${nameList(missing)}`
+      + (hereNeed < people.length ? ` · ${hereN}/${people.length} here, ${hereNeed} needed` : '');
     g.hud.objective(obj);
     this.drawPanel(people);
   }
@@ -215,15 +228,38 @@ export class Standup {
     if (!this.panel) return;
     const here = people.filter((p) => p.t != null).sort((a, b) => a.t - b.t);
     const away = people.filter((p) => p.t == null).sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
-    const row = (p, i) => {
+    here.forEach((p, i) => { p.rank = i + 1; });
+    const list = here.concat(away);
+
+    // as many rows as fit between the panel's top and the district name; compact rows in a big room
+    const small = list.length >= SMALL_FROM;
+    const rowH = small ? ROW_H_SMALL : ROW_H, headH = small ? HEAD_H_SMALL : HEAD_H;
+    const maxRows = Math.max(3, Math.floor((innerHeight - PANEL_TOP - PANEL_BOTTOM - PANEL_PAD - headH) / rowH));
+    let shown = list, hidden = [];
+    if (list.length > maxRows) {
+      // keep yourself and the podium, then whoever the room is still waiting on, then the other finishers
+      const keep = new Set(list.filter((p) => p.me));
+      for (const p of here.slice(0, 3).concat(away, here)) { if (keep.size >= maxRows - 1) break; keep.add(p); }
+      shown = list.filter((p) => keep.has(p));
+      hidden = list.filter((p) => !keep.has(p));
+    }
+
+    const row = (p) => {
       const cls = p.t != null ? 'here' : 'away';
       const val = p.t != null ? clock(p.t) : p.d != null ? `${Math.round(p.d)} m` : '…';
-      const mark = p.t != null ? `${i + 1}` : '·';
+      const mark = p.t != null ? `${p.rank}` : '·';
       const rdy = this.complete && p.ready ? '<b>READY</b>' : '';
       return `<div class="${cls}${p.me ? ' me' : ''}"><i>${mark}</i><span>${esc(p.name)}</span>${rdy}<em>${val}</em></div>`;
     };
+    let more = '';
+    if (hidden.length) {
+      const hHere = hidden.filter((p) => p.t != null).length, hAway = hidden.length - hHere;
+      const what = [hHere && `${hHere} here`, hAway && `${hAway} coming`].filter(Boolean).join(', ');
+      more = `<div class="more"><i></i><span>+${hidden.length} more (${what})</span></div>`;
+    }
     const html = `<h4>Roll call · ${this.spot.name} <small>${here.length}/${people.length}</small></h4>`
-      + here.map(row).join('') + away.map(row).join('');
+      + shown.map(row).join('') + more;
+    this.panel.classList.toggle('small', small);
     if (html !== this.lastPanel) { this.panel.innerHTML = html; this.lastPanel = html; }
   }
 

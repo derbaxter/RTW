@@ -1,9 +1,12 @@
-// Peer-to-peer multiplayer over WebRTC (Trystero, Nostr relays for signalling only).
+// Online multiplayer. Rooms go through the RTW relay server (src/relay.js, server/relay.mjs) when
+// VITE_RELAY_URL is set, otherwise (or if it can't be reached) peer-to-peer over WebRTC (Trystero,
+// Nostr relays for signalling only). Both expose the same room API, so the rest of this file doesn't care.
 // Model: every client owns its own player and the car it drives. Ambient traffic,
 // pedestrians, police and missions stay local. Damage is applied by the victim.
 import * as THREE from 'three';
 import { joinRoom } from 'trystero';
-import { createHumanoid, animateHumanoid, setDead } from './humanoid.js';
+import { joinRelay } from './relay.js';
+import { createHumanoid, animateHumanoid, setDead, humanoidLOD } from './humanoid.js';
 import { Vehicle } from './vehicle.js';
 import { WEAPONS, hitscan } from './weapons.js';
 import { wrapAngle } from './util.js';
@@ -23,8 +26,17 @@ function turnServers() {
     `turns:${host}:443?transport=tcp`,
   ].map((urls) => ({ urls, username, credential }));
 }
-// ?relay forces every connection through TURN (for testing the relay).
-const FORCE_RELAY = new URLSearchParams(location.search).has('relay');
+const params = new URLSearchParams(location.search);
+// ?relay forces every WebRTC connection through TURN (for testing TURN).
+const FORCE_RELAY = params.has('relay');
+// The relay server: VITE_RELAY_URL at build time. ?p2p skips it; ?server=ws://localhost:PORT points
+// at a local one (local addresses only, so a shared link can't send players somewhere else).
+function relayUrl() {
+  if (params.has('p2p')) return null;
+  const s = params.get('server');
+  if (s && /^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(s)) return s;
+  return import.meta.env.VITE_RELAY_URL || null;
+}
 const SEND_DT = 1 / 15;     // state packets per second
 const DELAY = 0.12;         // remote entities are drawn this far in the past (s)
 const COLORS = ['#2f7bd9', '#2fae5a', '#e0a020', '#8e44c9', '#16a5a5', '#d94f8a', '#e8e8e8', '#ff7a1a'];
@@ -125,12 +137,23 @@ export class Net {
   join(code) {
     if (this.room) return;
     this.code = code;
+    const url = relayUrl();
+    this.connect(url ? joinRelay(url, APP_ID, code) : this.p2pRoom(code));
+  }
+
+  p2pRoom(code) {
     const turn = turnServers();
     const config = { appId: APP_ID };
     if (turn.length) config.turnConfig = turn;
     if (FORCE_RELAY) config.rtcConfig = { iceTransportPolicy: 'relay' };
     const room = joinRoom(config, 'rtw-' + code);
+    room.transport = 'p2p';
+    return room;
+  }
+
+  connect(room) {
     this.room = room;
+    this.transport = room.transport;
     const mk = (ns, fn) => {
       const a = room.makeAction(ns);
       a.onMessage((data, ctx) => {
@@ -160,14 +183,30 @@ export class Net {
     room.onPeerLeave(({ peerId }) => this.drop(peerId));
     room.onError?.((e) => {
       console.warn('[net] room error', e?.code, e?.message);
+      if (room !== this.room) return;
+      if (e?.code === 'relay-unreachable') {
+        // game server down or blocked: everyone in this situation meets peer-to-peer instead
+        this.feed("Couldn't reach the game server: connecting players directly");
+        room.leave();
+        this.room = null;
+        this.connect(this.p2pRoom(this.code));
+        return;
+      }
+      if (e?.code === 'room-full') {
+        this.feed(`Room ${this.code} is full (${e.max} players). Start a new room from the title screen.`);
+        return;
+      }
       if (e?.code === 'peer-connect-failed' && e.peerId && !this.failed.has(e.peerId)) {
         this.failed.add(e.peerId);
         this.feed("Couldn't connect to a player: a network is blocking the connection");
       }
     });
-    room.getSelf().then((s) => { this.selfId = s.peerId; }).catch(() => {});
+    room.getSelf().then((s) => { if (room === this.room) this.selfId = s.peerId; }).catch(() => {});
     // tell the others right away instead of waiting for the connection to time out
-    addEventListener('pagehide', () => { room.leave().catch(() => {}); });
+    if (!this.pagehide) {
+      this.pagehide = true;
+      addEventListener('pagehide', () => { this.room?.leave().catch(() => {}); });
+    }
     this.status();
   }
 
@@ -501,6 +540,9 @@ export class Net {
       r.tag.position.set(r.x, r.y + 2.35, r.z);
     }
     r.tag.visible = r.dead !== 1 && g.distToListener(r.x, r.z) < 160;
+    // same distance rules as pedestrians: shadows only up close, no body far away
+    const cam = g.camera.position;
+    humanoidLOD(r.model, Math.hypot(r.x - cam.x, r.z - cam.z));
   }
 
   attachCar(r, c) {

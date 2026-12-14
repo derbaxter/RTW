@@ -1,0 +1,30 @@
+[Unit]
+Description=RTW relay (WebSocket rooms for Run This World)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/rtw-relay
+ExecStart=/usr/bin/node /opt/rtw-relay/relay.mjs
+EnvironmentFile=-/etc/rtw-relay.env
+Restart=always
+RestartSec=2
+
+# runs as a throwaway user with no write access anywhere: it keeps everything in memory
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

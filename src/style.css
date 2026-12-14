@@ -123,12 +123,17 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #000; colo
 .settings { margin-top: 10px; }
 #gfx { font: 15px Impact, sans-serif; letter-spacing: 1px; padding: 7px 14px; border: 0; border-radius: 4px; background: #ffd23a; cursor: pointer; }
 
-#rollcall { position: absolute; top: 250px; right: 28px; width: 250px; background: rgba(0,0,0,0.5); border-radius: 4px;
+#rollcall { position: absolute; top: 216px; right: 28px; width: 250px; background: rgba(0,0,0,0.5); border-radius: 4px;
   padding: 8px 12px 10px; font: 15px Arial, sans-serif; text-shadow: 0 1px 2px #000; }
-#rollcall h4 { font: 15px Impact, sans-serif; letter-spacing: 1.5px; color: #7dff9a; font-weight: normal; margin-bottom: 6px;
+/* row and header heights are fixed so standup.js can work out how many rows fit (ROW_H, HEAD_H...) */
+#rollcall h4 { font: 15px/18px Impact, sans-serif; letter-spacing: 1.5px; color: #7dff9a; font-weight: normal; margin-bottom: 6px;
   display: flex; justify-content: space-between; text-transform: uppercase; }
 #rollcall h4 small { font-size: 15px; color: #fff; }
-#rollcall div { display: flex; gap: 8px; padding: 2px 0; }
+#rollcall div { display: flex; gap: 8px; height: 21px; line-height: 21px; overflow: hidden; }
+#rollcall.small { font-size: 13px; }
+#rollcall.small h4 { margin-bottom: 2px; }
+#rollcall.small div { height: 16px; line-height: 16px; }
+#rollcall .more { color: #aaa; font-style: italic; }
 #rollcall i { width: 16px; font-style: normal; text-align: center; color: #7dff9a; }
 #rollcall span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #rollcall em { font-style: normal; color: #ccc; }
