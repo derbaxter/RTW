@@ -143,7 +143,7 @@ function palette(o) {
     sole: o.sole ?? (lum(shoes) > 0.5 || shoes === 0x2a3550 ? 0xe9e5dd : 0x1a1714),
     collar: o.collar ?? shade(shirt, 0.82), hood: shade(shirt, 0.9),
     cuff: shade(sleeve, 0.85), fore: o.shortSleeves ? skin : sleeve,
-    cap: o.cap, brim: o.cap ? shade(o.cap, 0.85) : 0,
+    cap: o.cap ?? o.helmet, brim: o.cap ? shade(o.cap, 0.85) : 0,
     brow: shade(hair, 1.05), lip: _c2.setHex(mix(skin, 0x9a3c3c, 0.35)).multiplyScalar(0.85).getHex(),
     iris: o.eyes ?? EYES[Math.abs(hash(skin + '' + hair)) % EYES.length],
   };
@@ -336,7 +336,8 @@ function hairShell(style, long) {
   return g;
 }
 
-// h: { cap, bald, long, badge, tuft (0-2: hair style) }
+// h: { cap, bald, long, badge, helmet, tuft (0-2: hair style) }
+const headKey = (h) => `hd${+h.cap}${+h.bald}${+h.long}${+h.badge}${+h.helmet}${h.tuft}`;
 function head(h) {
   const pieces = [[skull(), 'face', CELL.skin]];
   // nose: a lofted wedge standing out of the face, with nostril wings
@@ -364,7 +365,13 @@ function head(h) {
       ...(h.long ? [] : [[new THREE.SphereGeometry(1, 12, 8).scale(0.011, 0.028, 0.019).rotateX(0.15).translate(s * 0.074, 0.143, -0.012), 'skin', CELL.skin]]),
     );
   }
-  if (h.cap) {
+  if (h.helmet) {
+    // open-face helmet: a crown down to the forehead, and a band round the sides and back over the ears
+    pieces.push(
+      [new THREE.SphereGeometry(1, 22, 6, 0, Math.PI * 2, 0, Math.PI * 0.4).scale(0.098, 0.118, 0.122).translate(0, 0.168, -0.012), 'cap', CELL.leather],
+      [new THREE.SphereGeometry(1, 22, 4, Math.PI / 2 + 0.95, Math.PI * 2 - 1.9, Math.PI * 0.4, Math.PI * 0.24).scale(0.098, 0.118, 0.122).translate(0, 0.168, -0.012), 'cap', CELL.leather],
+    );
+  } else if (h.cap) {
     pieces.push(
       [new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI * 0.5).scale(0.09, 0.08, 0.114).translate(0, 0.205, -0.012), 'cap', CELL.cloth],
       [rbox(0.15, 0.012, 0.085, 0.005, 0, 0.212, 0.115).rotateX(-0.12), 'brim', CELL.cloth],
@@ -402,9 +409,9 @@ export function prebuildShapes() {
   for (const ls of [0, 1]) shapeOf('fa' + ls, () => foreArm(ls));
   for (const [k, b] of [['ul', thigh], ['ll', shin], ['ua', upperArm], ['gun', gun]]) shapeOf(k, b);
   for (let tuft = 0; tuft < 3; tuft++) {
-    for (const h of [{ cap: true, badge: true }, { cap: true }, { bald: true }, { long: true }, {}]) {
-      const hh = { cap: !!h.cap, bald: !!h.bald, long: !!h.long, badge: !!h.badge, tuft };
-      shapeOf(`hd${+hh.cap}${+hh.bald}${+hh.long}${+hh.badge}${tuft}`, () => head(hh));
+    for (const h of [{ cap: true, badge: true }, { cap: true }, { bald: true }, { long: true }, {}, { helmet: true }]) {
+      const hh = { cap: !!h.cap, bald: !!h.bald, long: !!h.long, badge: !!h.badge, helmet: !!h.helmet, tuft: h.helmet ? 0 : tuft };
+      shapeOf(headKey(hh), () => head(hh));
     }
   }
 }
@@ -436,8 +443,9 @@ export function createHumanoid(o) {
   const hood = o.hood ? 1 : 0, badge = o.badge ? 1 : 0;
   mk(part(`to${build}|${f}|${hood}|${badge}`, () => torso(build, f, hood, badge), pal), torsoG, true);
   const headG = new THREE.Group(); headG.position.set(0, 0.652, 0); torsoG.add(headG);
-  const h = { cap: !!o.cap, bald: !o.cap && !!o.bald, long: !o.cap && !o.bald && !!o.longHair, badge: !!o.cap && !!o.badge, tuft: Math.abs(hash('' + pal.hair)) % 3 };
-  mk(part(`hd${+h.cap}${+h.bald}${+h.long}${+h.badge}${h.tuft}`, () => head(h), pal), headG, true);
+  const helmet = !o.cap && !!o.helmet, hat = !!o.cap || helmet;
+  const h = { cap: !!o.cap, bald: !hat && !!o.bald, long: !hat && !o.bald && !!o.longHair, badge: !!o.cap && !!o.badge, helmet, tuft: helmet ? 0 : Math.abs(hash('' + pal.hair)) % 3 };
+  mk(part(headKey(h), () => head(h), pal), headG, true);
   const arms = [];
   const shoulderX = (o.female ? 0.162 : 0.18) * build + 0.01;
   for (const sx of [-1, 1]) {
@@ -509,6 +517,23 @@ export function animateHumanoid(model, phase, amount, pose, aimPitch = 0) {
     u.foreL.rotation.set(-0.6, 0, 0);
     u.foreR.rotation.set(-0.6, 0, 0);
   }
+}
+
+// sitting astride a bike: thighs forward, hands on the bars; a motorbike rider tucks lower with feet back on the pegs
+export function poseRider(model, moto) {
+  animateHumanoid(model, 0, 0, null);
+  const u = model.userData;
+  const spread = moto ? 0.16 : 0.07;
+  u.legL.rotation.set(moto ? -1.15 : -1.35, 0, -spread);
+  u.legR.rotation.set(moto ? -1.15 : -1.35, 0, spread);
+  u.kneeL.rotation.x = u.kneeR.rotation.x = moto ? 1.75 : 1.2;
+  u.torso.rotation.set(moto ? 0.38 : 0.1, 0, 0);
+  u.head.rotation.set(moto ? -0.3 : -0.08, 0, 0);
+  u.armL.rotation.set(moto ? -0.95 : -0.85, 0, -0.22);
+  u.armR.rotation.set(moto ? -0.95 : -0.85, 0, 0.22);
+  u.foreL.rotation.set(-0.45, 0, 0);
+  u.foreR.rotation.set(-0.45, 0, 0);
+  u.gun.visible = false;
 }
 
 export function setDead(model, dead) {

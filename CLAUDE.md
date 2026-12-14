@@ -23,8 +23,10 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
   PMREM reflections (sky + a fake distant skyline ring) are rebuilt only when the sky changes. `scene.fog` is null.
 - `post.js`: `LookPass`, one full-screen pass: GTAO (from the scene depth, normals reconstructed, ≤900 px wide),
   height fog / aerial perspective, bloom (UnrealBloomPass driven from here at quarter res), AgX, grade, vignette, grain.
-- `vehicle.js`: car models (static parts merged per material, cached per type; cabins are painted with the glass set 8 mm proud
-  via `windowShape`, plus pillars. `extrude()`'s bevel grows a profile by `BEV`, so anything meant to show on a body surface must sit past it), arcade physics, `WheelPool` (all tyres/rims as 2 InstancedMeshes).
+- `vehicle.js`: vehicle types in `CAR_TYPES` (cars, van, pickup, box truck, scooter, motorbike, armoured): car models (static parts merged per material, cached per type; cabins are painted with the glass set 8 mm proud
+  via `windowShape`, plus pillars. `extrude()`'s bevel grows a profile by `BEV`, so anything meant to show on a body surface must sit past it), arcade physics, `WheelPool` (all tyres/rims as 2 InstancedMeshes;
+  a wheel's spin-group scale sizes it per type). Bikes (`t.bike`) show their rider: AI bikes carry a helmeted humanoid as the
+  dummy, and a player's own model is re-parented onto the seat with `mount()` / `dismount()`; a hard crash throws the player off.
 - `traffic.js`: traffic AI, police AI, `VehicleManager`. `peds.js`: pedestrians/cops/gangs + `PedManager`.
 - `humanoid.js`: people, sculpted from lofted cross-sections (`loft`, optionally superelliptic) that overlap at the joints. The head is
   one dense loft through `SKULL` rings, sculpted by `faceDz` (eye sockets, brow, cheekbones, chin); eyes, nose, lips and brows are

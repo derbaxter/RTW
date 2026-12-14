@@ -231,7 +231,8 @@ export class PoliceAI {
 
 // ------------------------------------------------------------------ manager
 const TRAFFIC_TYPES = [
-  ['sedan', 40], ['taxi', 12], ['van', 12], ['sports', 7], ['muscle', 10], ['police', 6],
+  ['sedan', 36], ['taxi', 11], ['van', 10], ['sports', 6], ['muscle', 8], ['police', 6],
+  ['pickup', 9], ['truck', 6], ['scooter', 6], ['motorbike', 4],
 ];
 function weightedType() {
   const total = TRAFFIC_TYPES.reduce((s, [, w]) => s + w, 0);
@@ -252,6 +253,7 @@ export class VehicleManager {
   remove(v) {
     const i = this.list.indexOf(v);
     if (i >= 0) this.list.splice(i, 1);
+    if (v.mounted) v.dismount(this.g.scene);
     this.g.scene.remove(v.mesh);
     v.removed = true;
   }

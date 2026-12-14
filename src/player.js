@@ -163,7 +163,9 @@ export class Player {
     this.shootPoseT -= dt;
     if (inp.fireHeld && this.fireCd <= 0 && (wep.auto || inp.firePressed)) this.fire();
 
-    if (inp.hit('KeyF')) this.tryEnter();
+    // stop here once aboard: on a bike the model is now seated in the bike's frame, and the on-foot
+    // pose and world position below would throw it off the seat
+    if (inp.hit('KeyF')) { this.tryEnter(); if (this.vehicle) return; }
 
     const s = Math.hypot(this.vx, this.vz);
     this.phase += dt * s * (sprint ? 2.3 : 3.0);
@@ -282,8 +284,8 @@ export class Player {
     this.vehicle = best;
     best.driver = 'player';
     best.parked = false;
-    best.setDriverVisible(true);
-    this.model.visible = false;
+    if (best.t.bike) best.mount(this.model);   // riders stay visible
+    else { best.setDriverVisible(true); this.model.visible = false; }
     this.aiming = false;
     g.audio.door();
     g.hud.toast(best.t.label);
@@ -302,6 +304,7 @@ export class Player {
     const spd = Math.hypot(v.vx, v.vz);
     v.driver = null;
     v.setDriverVisible(false);
+    if (v.mounted === this.model) v.dismount(g.scene);
     v.inputs.throttle = 0; v.inputs.steer = 0; v.inputs.handbrake = false;
     this.vehicle = null;
     this.model.visible = true;

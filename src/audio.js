@@ -136,7 +136,7 @@ export class AudioSys {
     this.tone({ f0: 494, dur: 0.4, vol: v, type: 'square', attack: 0.01 });
   }
 
-  setEngine(on, speed, throttle) {
+  setEngine(on, speed, throttle, pitch = 1) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     const gears = [0, 9, 17, 26, 36, 48, 80];
@@ -144,7 +144,7 @@ export class AudioSys {
     let gi = 0;
     while (gi < gears.length - 2 && s > gears[gi + 1]) gi++;
     const rpm = (s - gears[gi]) / (gears[gi + 1] - gears[gi]);
-    const f = 38 + rpm * 85 + gi * 6 + Math.max(0, throttle) * 12;
+    const f = (38 + rpm * 85 + gi * 6 + Math.max(0, throttle) * 12) * pitch;   // scooters buzz, trucks rumble
     this.eng1.frequency.setTargetAtTime(f, t, 0.05);
     this.eng2.frequency.setTargetAtTime(f * 0.5, t, 0.05);
     this.engF.frequency.setTargetAtTime(300 + rpm * 700 + Math.max(0, throttle) * 400, t, 0.05);

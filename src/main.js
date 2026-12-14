@@ -343,6 +343,13 @@ class Game {
       const o = v === pv ? other : v;
       if (o && o.type === 'police' && o.ai) this.crime('hitPolice', x, z);
       if (imp > 22) this.player.takeDamage((imp - 22) * 2, 'crash');
+      // a hard knock throws you off a bike
+      if (pv.t.bike && imp > 9 && !this.player.dead) {
+        const pl = this.player;
+        pl.exitVehicle(true);
+        pl.vx = pv.vx * 0.5; pl.vz = pv.vz * 0.5; pl.knockT = 1;
+        pl.takeDamage(Math.min(30, imp), 'crash');
+      }
     }
   }
 
@@ -490,7 +497,7 @@ class Game {
 
   updateAudio() {
     const pv = this.player.vehicle;
-    this.audio.setEngine(!!pv && !pv.dead, pv ? pv.speed : 0, pv ? pv.inputs.throttle : 0);
+    this.audio.setEngine(!!pv && !pv.dead, pv ? pv.speed : 0, pv ? pv.inputs.throttle : 0, pv ? pv.t.enginePitch ?? 1 : 1);
     let sir = 0;
     for (const v of this.vehicles.list) {
       if (!v.siren || v.dead) continue;

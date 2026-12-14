@@ -476,7 +476,8 @@ export class Net {
       }
       r.x = v.x; r.y = v.y; r.z = v.z; r.h = v.heading;
       r.onFoot = false;
-      r.model.visible = false;
+      if (v.t.bike) { if (v.mounted !== r.model && !v.dead) v.mount(r.model); }
+      else r.model.visible = false;
       r.tag.position.set(v.x, v.y + v.t.h + 1.1, v.z);
     } else {
       r.x = a.p[0] + (b.p[0] - a.p[0]) * f + a.v[0] * ext;
@@ -529,6 +530,7 @@ export class Net {
   releaseCar(r) {
     const v = r.car;
     r.car = null; r.carId = null;
+    if (v && v.mounted === r.model) v.dismount(this.g.scene);
     if (!v || v.removed) return;
     // the car stays behind as an ordinary local car
     v.remote = null;
