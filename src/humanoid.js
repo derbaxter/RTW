@@ -22,16 +22,19 @@ const ATLAS = (() => {
 const BODY_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, roughnessMap: ATLAS, metalnessMap: ATLAS });
 
 // ---- geometry helpers
-// rings: [y, rx, rz, cz = 0, cx = 0], any order; closed with caps at both ends
-function loft(rings, segs = 16, wrinkle = 0, seed = 1) {
+// rings: [y, rx, rz, cz = 0, cx = 0, sq = 2], any order; closed with caps at both ends. sq > 2 makes the
+// cross-section a squarer superellipse (shoulders, chest). warp > 0 packs the segments towards the front (+z),
+// where a face needs the detail.
+const spow = (v, p) => Math.sign(v) * Math.abs(v) ** p;
+function loft(rings, segs = 16, wrinkle = 0, seed = 1, warp = 0) {
   rings = [...rings].sort((a, b) => a[0] - b[0]);
   const rng = mulberry32(seed);
   const pos = [], idx = [];
-  for (const [y, rx, rz, cz = 0, cx = 0] of rings) {
+  for (const [y, rx, rz, cz = 0, cx = 0, sq = 2] of rings) {
     for (let s = 0; s < segs; s++) {
-      const a = (s / segs) * Math.PI * 2;
+      const u = (s / segs) * Math.PI * 2, a = u - warp * Math.sin(u);
       const k = wrinkle ? 1 + (rng() - 0.5) * wrinkle : 1;
-      pos.push(cx + Math.sin(a) * rx * k, y, cz + Math.cos(a) * rz * k);
+      pos.push(cx + spow(Math.sin(a), 2 / sq) * rx * k, y, cz + spow(Math.cos(a), 2 / sq) * rz * k);
     }
   }
   const n = rings.length;
@@ -147,7 +150,7 @@ function palette(o) {
 }
 
 // ---- body parts. Joint frames: hips at body (±0.092, 0.9), knees 0.44 below, torso at body 0.88,
-// head 0.66 above the torso, shoulders at torso (±(0.188 * build + 0.01), 0.5), elbows 0.3 below.
+// head 0.652 above the torso, shoulders at torso (±(0.18 * build + 0.01), 0.5), elbows 0.3 below.
 function thigh() {
   return [[loft([[-0.47, 0.052, 0.056], [-0.44, 0.058, 0.062], [-0.36, 0.064, 0.068], [-0.22, 0.075, 0.08],
     [-0.08, 0.085, 0.09, 0.004], [0.0, 0.088, 0.094], [0.06, 0.08, 0.086], [0.09, 0.045, 0.05]], 16, 0.05, 11), 'pants']];
@@ -165,8 +168,9 @@ function shin() {
   upper.translate(0, -0.402, 0.036);
   const tongue = rbox(0.06, 0.05, 0.08, 0.015, 0, -0.37, -0.005);
   return [
-    [loft([[-0.415, 0.052, 0.057, 0.006], [-0.37, 0.051, 0.055, 0.004], [-0.2, 0.054, 0.059], [-0.08, 0.058, 0.063],
-      [0.0, 0.059, 0.064], [0.04, 0.05, 0.056]], 16, 0.06, 12), 'pants'],
+    // trouser leg, filled out a little at the calf
+    [loft([[-0.415, 0.05, 0.055, 0.006], [-0.37, 0.05, 0.054, 0.004], [-0.27, 0.052, 0.058, -0.002], [-0.16, 0.056, 0.065, -0.008],
+      [-0.07, 0.058, 0.065, -0.006], [0.0, 0.058, 0.063], [0.04, 0.05, 0.056]], 16, 0.06, 12), 'pants'],
     [rbox(0.096, 0.026, 0.265, 0.01, 0, -0.447, 0.04), 'sole', CELL.rubber],
     [upper, 'shoes', CELL.leather],
     [tongue, 'shoes', CELL.leather],
@@ -176,8 +180,9 @@ function shin() {
 function pelvis(female) {
   const w = female ? 1.07 : 1;
   return [
-    [loft([[0.76, 0.09 * w, 0.075], [0.8, 0.15 * w, 0.1], [0.88, 0.17 * w, 0.108, -0.006], [0.95, 0.163 * w, 0.104],
-      [0.99, 0.155, 0.1]], 18, 0.03, 5), 'pants'],
+    // seat: the rings shift back where the buttocks are
+    [loft([[0.76, 0.09 * w, 0.075], [0.8, 0.15 * w, 0.104, -0.008], [0.85, 0.166 * w, 0.114, -0.014], [0.9, 0.168 * w, 0.109, -0.01],
+      [0.95, 0.163 * w, 0.104], [0.99, 0.155, 0.1]], 18, 0.03, 5), 'pants'],
     [loft([[0.955, 0.168, 0.108], [0.995, 0.161, 0.104]], 18), 'belt', CELL.leather],
     [rbox(0.04, 0.03, 0.012, 0.004, 0, 0.975, 0.106), 0xb8a77a, CELL.metal],   // buckle
   ];
@@ -185,15 +190,20 @@ function pelvis(female) {
 
 function torso(build, f, hood, badge) {
   const sw = f ? 0.88 : 1, ww = f ? 0.86 : 1;
+  // the chest squares off into a shoulder line that reaches out over the arm joints, then slopes up to the
+  // neck (trapezius), so the arms grow out of the torso instead of hanging beside it
   const rings = [
-    [0.08, 0.148 * ww, 0.1], [0.18, 0.142 * ww, 0.097], [0.3, 0.15 * sw, 0.106, 0.008],
-    [0.4, 0.16 * sw, f ? 0.125 : 0.116, f ? 0.02 : 0.012], [0.48, 0.166 * sw, 0.108], [0.535, 0.16 * sw, 0.096, -0.008],
-    [0.565, 0.14 * sw, 0.084, -0.01], [0.595, 0.1 * sw, 0.07, -0.01], [0.62, 0.066, 0.06, -0.008],
+    [0.08, 0.148 * ww, 0.1], [0.18, 0.142 * ww, 0.097], [0.3, 0.152 * sw, 0.105, 0.006],
+    [0.4, 0.164 * sw, f ? 0.123 : 0.112, f ? 0.02 : 0.01, 0, 2.3], [0.47, 0.174 * sw, 0.106, 0, 0, 2.6],
+    [0.515, 0.18 * sw, 0.097, -0.006, 0, 2.5], [0.546, 0.174 * sw, 0.086, -0.01, 0, 2.4], [0.568, 0.152 * sw, 0.075, -0.012, 0, 2.2],
+    [0.588, 0.118 * sw, 0.067, -0.012], [0.604, 0.082, 0.062, -0.01],
   ];
+  const nr = f ? 0.055 : 0.061;
   const pieces = [
-    [loft(rings, 20, 0.035, hash('to' + build)), 'shirt', CELL.cloth, build],
-    [loft([[0.58, 0.064, 0.062, -0.006], [0.64, 0.058, 0.059, 0.0], [0.69, 0.056, 0.056, 0.004]], 14), 'skin', CELL.skin],
-    [loft([[0.6, 0.082, 0.074, -0.008], [0.638, 0.072, 0.068, -0.006]], 16), 'collar', CELL.cloth],
+    [loft(rings, 22, 0.035, hash('to' + build)), 'shirt', CELL.cloth, build],
+    [loft([[0.57, nr, nr - 0.002, -0.008], [0.64, nr - 0.005, nr - 0.005, -0.002], [0.69, nr - 0.007, nr - 0.007, 0.004]], 14), 'skin', CELL.skin],
+    // crew-neck band
+    [loft([[0.596, 0.09, 0.07, -0.01], [0.612, nr + 0.008, nr + 0.007, -0.008]], 18), 'collar', CELL.cloth],
   ];
   if (hood) pieces.push([ball(0.12, 0.06, 0.06, 0, 0.6, -0.085), 'hood', CELL.cloth]);
   if (badge) pieces.push([rbox(0.035, 0.04, 0.01, 0.004, 0.08, 0.44, 0.12), 0xd6b44a, CELL.metal]);
@@ -201,20 +211,23 @@ function torso(build, f, hood, badge) {
 }
 
 function upperArm() {
-  return [[loft([[-0.31, 0.036, 0.038], [-0.27, 0.039, 0.042], [-0.18, 0.043, 0.046], [-0.08, 0.048, 0.05],
-    [0.0, 0.052, 0.054], [0.035, 0.05, 0.052], [0.06, 0.042, 0.045], [0.078, 0.024, 0.028]], 16, 0.05, 13), 'sleeve']];
+  // the deltoid cap is low and flat so it tucks under the torso's shoulder line
+  return [[loft([[-0.31, 0.036, 0.038], [-0.27, 0.039, 0.042], [-0.18, 0.044, 0.047], [-0.08, 0.049, 0.052],
+    [0.0, 0.053, 0.055], [0.03, 0.051, 0.053], [0.052, 0.043, 0.046], [0.066, 0.03, 0.033], [0.073, 0.012, 0.014]], 16, 0.05, 13), 'sleeve']];
 }
 
+// a relaxed hand: palm, four slightly curled fingers of different lengths and a thumb (+z is forward)
 function hand() {
-  const fingers = rbox(0.026, 0.075, 0.07, 0.011, 0, -0.035, 0);
-  fingers.rotateX(-0.25).translate(0, -0.358, 0.006);
-  const thumb = new THREE.CapsuleGeometry(0.011, 0.035, 3, 6);
-  thumb.rotateX(0.5).translate(0, -0.31, 0.042);
-  return [
-    [rbox(0.032, 0.085, 0.076, 0.013, 0, -0.318, 0), 'skin', CELL.skin],
-    [fingers, 'skin', CELL.skin],
-    [thumb, 'skin', CELL.skin],
-  ];
+  const pieces = [[rbox(0.03, 0.078, 0.078, 0.012, 0, -0.312, 0.002), 'skin', CELL.skin]];
+  [[0.026, 0.052], [0.009, 0.058], [-0.009, 0.054], [-0.025, 0.044]].forEach(([z, len], i) => {
+    const f = new THREE.CapsuleGeometry(0.0085 - i * 0.0004, len - 0.017, 2, 6);
+    f.translate(0, -len / 2 + 0.0085, 0).rotateX(-0.22 - i * 0.05).translate(0, -0.345, z);
+    pieces.push([f, 'skin', CELL.skin]);
+  });
+  const thumb = new THREE.CapsuleGeometry(0.0105, 0.03, 2, 6);
+  thumb.translate(0, -0.024, 0).rotateX(-0.6).translate(0, -0.288, 0.034);
+  pieces.push([thumb, 'skin', CELL.skin]);
+  return pieces;
 }
 
 function foreArm(longSleeve) {
@@ -227,63 +240,142 @@ function foreArm(longSleeve) {
   return [...pieces, ...hand()];
 }
 
-// h: { cap, bald, long, badge, tuft (0-2: which clump pattern the hair has) }
-function head(h) {
-  const pieces = [
-    [loft([[0.035, 0.03, 0.022, 0.06], [0.05, 0.05, 0.045, 0.045], [0.075, 0.063, 0.072, 0.028], [0.105, 0.069, 0.088, 0.012],
-      [0.14, 0.072, 0.098, 0.0], [0.175, 0.077, 0.102, -0.008], [0.21, 0.076, 0.1, -0.014], [0.24, 0.064, 0.085, -0.018],
-      [0.262, 0.04, 0.055, -0.02], [0.274, 0.012, 0.016, -0.02]], 22), 'face', CELL.skin],
-    // nose: bridge + tip
-    [new THREE.ConeGeometry(0.0145, 0.04, 8).translate(0, -0.02, 0).rotateX(-0.52).translate(0, 0.152, 0.088), 'skin', CELL.skin],
-    [ball(0.012, 0.01, 0.011, 0, 0.118, 0.104), 'skin', CELL.skin],
-    // lips
-    [ball(0.02, 0.0055, 0.009, 0, 0.088, 0.092), 'lip', CELL.lips],
-    [ball(0.018, 0.0065, 0.009, 0, 0.079, 0.09), 'lip', CELL.lips],
-  ];
+// ---- head. The skull is one smooth loft through these profile rings ([y, rx, rz, cz]; +z is the face), resampled
+// finely so the face can be sculpted (eye sockets, brow, cheekbones, chin) and the hair can follow the skull.
+const SKULL = [[0.035, 0.03, 0.022, 0.06], [0.05, 0.053, 0.045, 0.045], [0.075, 0.066, 0.072, 0.028], [0.105, 0.069, 0.088, 0.012],
+  [0.14, 0.072, 0.098, 0.0], [0.175, 0.077, 0.102, -0.008], [0.21, 0.076, 0.1, -0.014], [0.24, 0.068, 0.09, -0.018],
+  [0.26, 0.052, 0.07, -0.02], [0.273, 0.028, 0.038, -0.02], [0.279, 0.006, 0.008, -0.02]];
+// Catmull-Rom through the rings, sampled 8 times per span; skullAt(y) interpolates between the samples
+const SKULL_FINE = (() => {
+  const out = [], n = SKULL.length;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = SKULL[Math.max(0, i - 1)], p1 = SKULL[i], p2 = SKULL[i + 1], p3 = SKULL[Math.min(n - 1, i + 2)];
+    for (let k = 0; k < 8; k++) {
+      const t = k / 8, t2 = t * t, t3 = t2 * t;
+      out.push(p1.map((_, j) => 0.5 * (2 * p1[j] + (p2[j] - p0[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2
+        + (3 * p1[j] - p0[j] - 3 * p2[j] + p3[j]) * t3)));
+    }
+  }
+  out.push(SKULL[n - 1]);
+  return out;
+})();
+function skullAt(y) {
+  const F = SKULL_FINE;
+  let i = 0;
+  while (i < F.length - 2 && F[i + 1][0] < y) i++;
+  const a = F[i], b = F[i + 1], t = THREE.MathUtils.clamp((y - a[0]) / (b[0] - a[0]), 0, 1);
+  return [y, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t];
+}
+function skullRings(y0, y1, step) {
+  const r = [];
+  for (let y = y0; y < y1 - step * 0.5; y += step) r.push(skullAt(y));
+  r.push(skullAt(y1));
+  return r;
+}
+const gauss = (a, b) => Math.exp(-0.5 * (a * a + b * b));
+// how far the face surface moves out (+) or in (-) at (x, y)
+function faceDz(x, y) {
+  let dz = 0.004 * gauss(x / 0.045, (y - 0.172) / 0.009)   // brow ridge
+    + 0.004 * gauss(x / 0.026, (y - 0.088) / 0.016)        // mouth
+    + 0.004 * gauss(x / 0.017, (y - 0.05) / 0.011);        // chin
   for (const s of [-1, 1]) {
+    dz += -0.0075 * gauss((x - s * 0.031) / 0.016, (y - 0.151) / 0.012)   // eye sockets
+      + 0.003 * gauss((x - s * 0.05) / 0.015, (y - 0.127) / 0.013);      // cheekbones
+  }
+  return dz;
+}
+const faceW = (z) => THREE.MathUtils.smoothstep(z, 0.02, 0.07);
+// z of the face surface at (x, y)
+function faceZ(x, y) {
+  const [, rx, rz, cz] = skullAt(y);
+  const z = cz + rz * Math.sqrt(Math.max(0, 1 - (x / rx) ** 2));
+  return z + faceDz(x, y) * faceW(z);
+}
+function skull() {
+  const g = loft(skullRings(0.035, 0.279, 0.0075), 32, 0, 1, 0.55);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const z = p.getZ(i);
+    p.setZ(i, z + faceDz(p.getX(i), p.getY(i)) * faceW(z));
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+// Hair is the bare skull pushed out along its normals above a hairline (high at the forehead, above the ears with
+// sideburns in front of them, low at the nape); the part below the hairline is dropped. style 0: short crop,
+// 1: fuller on top with a side parting, 2: thick and textured.
+function hairShell(style, long) {
+  const g = loft(skullRings(0.075, 0.279, 0.0075), 36);
+  const p = g.attributes.position, nrm = g.attributes.normal, n = p.count;
+  const r = mulberry32(hash('hair' + style)), ph = [r() * 6, r() * 6, r() * 6];
+  const keep = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const [, , rz, cz] = skullAt(Math.min(y, 0.279));
+    const f = THREE.MathUtils.clamp((z - cz) / rz, -1, 1);   // 1 at the face, 0 at the ears, -1 at the back
+    // long hair comes down over the temples and ears to meet the curtain behind
+    const line = long ? (f > 0 ? 0.14 + 0.082 * f ** 1.5 : 0.14 + 0.05 * f)
+      : (f > 0 ? 0.19 + 0.034 * f ** 0.8 : 0.19 + 0.095 * f) - 0.055 * gauss((f - 0.26) / 0.07, 0);
+    const top = THREE.MathUtils.smoothstep(y, 0.2, 0.27), front = Math.max(0, f) * top;
+    let th;
+    if (style === 0) th = 0.005 + 0.004 * top;
+    else if (style === 1) th = 0.008 + 0.011 * top + 0.006 * front - 0.005 * gauss((x - 0.026) / 0.005, 0) * top;
+    else th = 0.009 + 0.008 * top + 0.0035 * Math.sin(x * 190 + ph[0]) * Math.sin(z * 170 + ph[1]) * Math.sin(y * 160 + ph[2]);
+    const k = THREE.MathUtils.smoothstep(y, line - 0.003, line + 0.006);
+    const off = -0.006 + k * (th + 0.006);
+    keep[i] = y > line - 0.01 ? 1 : 0;
+    p.setXYZ(i, x + nrm.getX(i) * off, y + nrm.getY(i) * off, z + nrm.getZ(i) * off);
+  }
+  const idx = g.index.array, out = [];
+  for (let t = 0; t < idx.length; t += 3) {
+    if (keep[idx[t]] || keep[idx[t + 1]] || keep[idx[t + 2]]) out.push(idx[t], idx[t + 1], idx[t + 2]);
+  }
+  g.setIndex(out);
+  g.computeVertexNormals();
+  return g;
+}
+
+// h: { cap, bald, long, badge, tuft (0-2: hair style) }
+function head(h) {
+  const pieces = [[skull(), 'face', CELL.skin]];
+  // nose: a lofted wedge standing out of the face, with nostril wings
+  const nose = [[0.162, 0.0062, 0.006, 0.002], [0.145, 0.0068, 0.008, 0.008], [0.128, 0.0085, 0.011, 0.016],
+    [0.117, 0.011, 0.012, 0.02], [0.108, 0.0125, 0.011, 0.014], [0.102, 0.009, 0.006, 0.004]];
+  pieces.push([loft(nose.map(([y, rx, rz, out]) => [y, rx, rz, faceZ(0, y) + out - rz]), 12), 'skin', CELL.skin]);
+  // lips
+  pieces.push(
+    [ball(0.0195, 0.0055, 0.0085, 0, 0.089, faceZ(0, 0.089) - 0.004), 'lip', CELL.lips],
+    [ball(0.0175, 0.0065, 0.0085, 0, 0.08, faceZ(0, 0.08) - 0.0035), 'lip', CELL.lips],
+  );
+  for (const s of [-1, 1]) {
+    // the eye sits in its socket: only an almond of it shows between the lids
+    const ex = s * 0.031, ey = 0.151, ez = faceZ(ex, ey) - 0.0088;
     pieces.push(
-      [ball(0.0115, 0.0115, 0.0115, s * 0.03, 0.153, 0.078, 10, 8), 0xe8e2d8, CELL.eye],
-      [ball(0.006, 0.006, 0.0035, s * 0.03, 0.153, 0.0885, 10, 6), 'iris', CELL.eye],
-      [ball(0.0026, 0.0026, 0.0015, s * 0.03, 0.153, 0.0915, 6, 4), 0x080808, CELL.eye],
-      // upper eyelid
-      [new THREE.SphereGeometry(0.0124, 10, 5, 0, Math.PI * 2, 0, Math.PI * 0.36).rotateX(0.12).translate(s * 0.03, 0.153, 0.078), 'skin', CELL.skin],
+      [ball(0.0118, 0.0118, 0.0118, ex, ey, ez, 12, 8), 0xddd5c8, CELL.eye],
+      [ball(0.0062, 0.0062, 0.0028, ex, ey, ez + 0.0104, 10, 6), 'iris', CELL.eye],
+      [ball(0.0027, 0.0027, 0.0012, ex, ey, ez + 0.0128, 6, 4), 0x080808, CELL.eye],
+      [new THREE.SphereGeometry(0.0128, 12, 5, 0, Math.PI * 2, 0, Math.PI * 0.38).rotateX(0.15).translate(ex, ey, ez), 'skin', CELL.skin],
+      [new THREE.SphereGeometry(0.0124, 12, 3, 0, Math.PI * 2, Math.PI * 0.72, Math.PI * 0.28).translate(ex, ey, ez), 'skin', CELL.skin],
+      [ball(0.0075, 0.0065, 0.008, s * 0.0115, 0.111, faceZ(s * 0.0115, 0.111) - 0.002, 8, 6), 'skin', CELL.skin],   // nostril wing
       // brow, lying on the brow ridge
-      [rbox(0.024, 0.0045, 0.006, 0.002, 0, 0, 0).rotateZ(-s * 0.1).translate(s * 0.031, 0.17, 0.087), 'brow', CELL.hair],
-      // ear
-      [ball(0.01, 0.028, 0.019, s * 0.075, 0.143, -0.01), 'skin', CELL.skin],
+      [rbox(0.027, 0.0055, 0.007, 0.0025, 0, 0, 0).rotateZ(-s * 0.12).translate(s * 0.032, 0.171, faceZ(s * 0.032, 0.171) - 0.0015), 'brow', CELL.hair],
+      // ear (hidden under long hair)
+      ...(h.long ? [] : [[new THREE.SphereGeometry(1, 12, 8).scale(0.011, 0.028, 0.019).rotateX(0.15).translate(s * 0.074, 0.143, -0.012), 'skin', CELL.skin]]),
     );
   }
   if (h.cap) {
     pieces.push(
-      [new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI * 0.5).scale(0.086, 0.075, 0.11).translate(0, 0.205, -0.012), 'cap', CELL.cloth],
+      [new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI * 0.5).scale(0.09, 0.08, 0.114).translate(0, 0.205, -0.012), 'cap', CELL.cloth],
       [rbox(0.15, 0.012, 0.085, 0.005, 0, 0.212, 0.115).rotateX(-0.12), 'brim', CELL.cloth],
     );
-    if (h.badge) pieces.push([rbox(0.025, 0.028, 0.008, 0.003, 0, 0.24, 0.1), 0xd6b44a, CELL.metal]);
+    if (h.badge) pieces.push([rbox(0.025, 0.028, 0.008, 0.003, 0, 0.245, 0.1), 0xd6b44a, CELL.metal]);
   } else if (!h.bald) {
-    // hair: a shell around the skull, tucked inside the head below a hairline that is high at the front,
-    // above the ears at the sides and low at the nape
-    const cap = new THREE.SphereGeometry(1, 36, 22);
-    const cp = cap.attributes.position;
-    const hr = mulberry32(hash('hair' + h.tuft));
-    const tufts = Array.from({ length: 9 }, () => new THREE.Vector3(hr() - 0.5, hr() * 0.8 + 0.2, hr() - 0.5).normalize());
-    for (let i = 0; i < cp.count; i++) {
-      const x = cp.getX(i), y = cp.getY(i), z = cp.getZ(i);
-      const line = -0.62 + (z * 0.5 + 0.5) * 1.05 + Math.abs(x) * 0.05;   // hairline height on the unit sphere
-      const k = THREE.MathUtils.smoothstep(y, line - 0.06, line + 0.06);
-      // clumps of hair: a few soft bumps plus fine strand ridges running front to back
-      let bump = 0;
-      for (const t of tufts) bump += Math.max(0, x * t.x + y * t.y + z * t.z - 0.82) * 0.35;
-      bump += Math.sin(Math.atan2(x, y) * 40) * 0.006;
-      const sc = (0.82 + 0.18 * k) * (1 + bump * k);
-      cp.setXYZ(i, x * sc, y * sc, z * sc);
-    }
-    cap.computeVertexNormals();
-    cap.scale(0.087, 0.116, 0.111).translate(0, 0.17, -0.014);
-    pieces.push([cap, 'hairFx', CELL.hair]);
+    pieces.push([hairShell(h.tuft, h.long), 'hairFx', CELL.hair]);
     if (h.long) {
-      const back = new THREE.CapsuleGeometry(0.075, 0.16, 4, 12);
-      back.scale(1.05, 1, 0.5).translate(0, 0.1, -0.075);
-      pieces.push([back, 'hair', CELL.hair]);
+      // a curtain of hair from the crown to the shoulders, framing the face at the sides
+      pieces.push([loft([[-0.05, 0.072, 0.034, -0.062], [-0.02, 0.084, 0.05, -0.052], [0.04, 0.09, 0.066, -0.04],
+        [0.1, 0.09, 0.08, -0.03], [0.135, 0.084, 0.086, -0.026], [0.16, 0.074, 0.09, -0.022]], 24, 0.04, 7), 'hairFx', CELL.hair]);
     }
   }
   for (const p of pieces) p[0].translate(0, -0.015, 0);
@@ -343,11 +435,11 @@ export function createHumanoid(o) {
   const torsoG = new THREE.Group(); torsoG.position.set(0, 0.88, 0); body.add(torsoG);
   const hood = o.hood ? 1 : 0, badge = o.badge ? 1 : 0;
   mk(part(`to${build}|${f}|${hood}|${badge}`, () => torso(build, f, hood, badge), pal), torsoG, true);
-  const headG = new THREE.Group(); headG.position.set(0, 0.66, 0); torsoG.add(headG);
+  const headG = new THREE.Group(); headG.position.set(0, 0.652, 0); torsoG.add(headG);
   const h = { cap: !!o.cap, bald: !o.cap && !!o.bald, long: !o.cap && !o.bald && !!o.longHair, badge: !!o.cap && !!o.badge, tuft: Math.abs(hash('' + pal.hair)) % 3 };
   mk(part(`hd${+h.cap}${+h.bald}${+h.long}${+h.badge}${h.tuft}`, () => head(h), pal), headG, true);
   const arms = [];
-  const shoulderX = (o.female ? 0.17 : 0.188) * build + 0.01;
+  const shoulderX = (o.female ? 0.162 : 0.18) * build + 0.01;
   for (const sx of [-1, 1]) {
     const sh = new THREE.Group(); sh.position.set(sx * shoulderX, 0.5, 0); torsoG.add(sh);
     mk(part('ua', upperArm, pal), sh);

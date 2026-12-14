@@ -18,7 +18,7 @@ export const CAR_TYPES = {
 };
 
 const tireMat = new THREE.MeshStandardMaterial({ color: 0x121212, roughness: 0.85, side: THREE.DoubleSide });
-const rimMat = new THREE.MeshStandardMaterial({ color: 0xcfd2d6, metalness: 1, roughness: 0.25 });
+const rimMat = new THREE.MeshStandardMaterial({ color: 0xb4b8be, metalness: 0.6, roughness: 0.3 });
 const glassMat = new THREE.MeshStandardMaterial({ color: 0x10181f, metalness: 0.9, roughness: 0.06 });
 const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }); // trim + plate, coloured per vertex
 const whiteMat = new THREE.MeshPhysicalMaterial({ color: 0xf2f2f2, metalness: 0.2, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });
@@ -101,6 +101,45 @@ function vanShape(L, H, base, yb, wheelZ) {
   return s;
 }
 
+// A cabin's window outline: the cabin profile cut off at the roof line and pushed out by `off`, so the glass
+// stands just proud of the painted cabin and the roof above the cut stays painted.
+function windowShape(shape, yTop, off) {
+  const pts = [];
+  for (const p of shape.getPoints(12)) if (!pts.length || p.distanceTo(pts[pts.length - 1]) > 1e-4) pts.push(p);
+  if (pts[0].distanceTo(pts[pts.length - 1]) < 1e-4) pts.pop();
+  const cut = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], ain = a.y <= yTop, bin = b.y <= yTop;
+    if (ain) cut.push(a);
+    if (ain !== bin) cut.push(new THREE.Vector2(a.x + ((b.x - a.x) * (yTop - a.y)) / (b.y - a.y), yTop));
+  }
+  let area = 0;
+  for (let i = 0; i < cut.length; i++) { const a = cut[i], b = cut[(i + 1) % cut.length]; area += a.x * b.y - b.x * a.y; }
+  const sg = area > 0 ? 1 : -1;
+  const nrm = (a, b) => { const d = b.clone().sub(a).normalize(); return new THREE.Vector2(d.y * sg, -d.x * sg); };
+  return new THREE.Shape(cut.map((p, i) => {
+    const n1 = nrm(cut[(i - 1 + cut.length) % cut.length], p), n2 = nrm(p, cut[(i + 1) % cut.length]);
+    const m = n1.clone().add(n2).normalize();
+    return p.clone().addScaledVector(m, off / Math.max(0.35, m.dot(n1)));
+  }));
+}
+
+// A pillar: a band along a quadratic window edge (p0 -> c -> p1), from `inner` to `outer` metres off the
+// edge on its outward side (the side `out` points to), extruded `width` wide.
+function pillarGeo(p0, c, p1, out, inner, outer, width) {
+  const q = (t) => new THREE.Vector2(
+    (1 - t) ** 2 * p0.x + 2 * (1 - t) * t * c.x + t * t * p1.x, (1 - t) ** 2 * p0.y + 2 * (1 - t) * t * c.y + t * t * p1.y);
+  const a = [], b = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = 0.03 + (i / 8) * 0.94,   // stop short of the roof so the ends do not poke above it
+      d = q(Math.min(1, t + 0.01)).sub(q(Math.max(0, t - 0.01))).normalize();
+    const n = new THREE.Vector2(d.y, -d.x);
+    if (n.dot(out) < 0) n.negate();
+    a.push(q(t).addScaledVector(n, outer)); b.push(q(t).addScaledVector(n, inner));
+  }
+  return extrude(new THREE.Shape([...a, ...b.reverse()]), width, 0.015, Math.PI / 3);
+}
+
 function tireGeo() {
   const pts = [];
   const r0 = 0.22, r1 = WHEEL_R, w = 0.135, c = 0.06;
@@ -115,9 +154,9 @@ function tireGeo() {
 
 function rimGeo() {
   const parts = [];
-  const disc = new THREE.CylinderGeometry(0.235, 0.235, 0.16, 16); disc.rotateZ(Math.PI / 2); parts.push(disc);
+  const disc = new THREE.CylinderGeometry(0.235, 0.235, 0.2, 16); disc.rotateZ(Math.PI / 2); parts.push(disc);
   for (let i = 0; i < 5; i++) {
-    const sp = new THREE.BoxGeometry(0.22, 0.05, 0.44);
+    const sp = new THREE.BoxGeometry(0.24, 0.05, 0.44);
     sp.rotateX((i / 5) * Math.PI);
     parts.push(sp);
   }
@@ -148,7 +187,7 @@ function geoFor(type, t) {
     const dz = B.z - A.z, dy = B.y - A.y, dl = Math.hypot(dz, dy);
     const nz = dy / dl, ny = -dz / dl;
     const at = (f, o) => ({ z: A.z + dz * f + nz * o, y: A.y + dy * f + ny * o });
-    const p1 = at(0.1, 0.025), p2 = at(0.9, 0.025);
+    const p1 = at(0.1, BEV + 0.008), p2 = at(0.9, BEV + 0.008);   // the body's bevel grows its outline by BEV
     const back = t.armored ? h - 1.45 : h - 2.1;
     const s = new THREE.Shape();
     s.moveTo(back, p1.y); s.lineTo(p1.z, p1.y); s.lineTo(p2.z, p2.y); s.lineTo(back, p2.y); s.lineTo(back, p1.y);
@@ -160,7 +199,7 @@ function geoFor(type, t) {
       G.sideGlass = extrude(sw, W + 0.025, 0.01, 0.3);
     }
     G.headY = base + (yb - base) * 0.8;
-    G.mirrorZ = A.z - 0.1; G.mirrorY = A.y + 0.05;
+    G.mirrorZ = A.z - 0.1; G.mirrorY = A.y + 0.05; G.mirrorX = W / 2 + 0.06;
   } else {
     G.lower = extrude(lowerShape(L, base, yb, wheelZ), W);
     const cabL = L * t.cab[0], cabZ = L * t.cab[1];
@@ -170,15 +209,31 @@ function geoFor(type, t) {
     s.quadraticCurveTo(zf - t.ws * 0.45, y0 + (y1 - y0) * 0.62, zf - t.ws, y1);
     s.lineTo(zr + t.rw, y1);
     s.quadraticCurveTo(zr + t.rw * 0.3, y1 - (y1 - y0) * 0.25, zr, y0);
-    G.glass = extrude(s, W * 0.86, 0.06, Math.PI / 3);
-    G.roof = extrude(roundRect(zr + t.rw + 0.02, zf - t.ws - 0.02, y1 - 0.03, y1 + 0.03, 0.02), W * 0.88, 0.06, Math.PI / 3);
-    G.pillar = rb(W * 0.86 + 0.02, y1 - y0, 0.1, 0.03); G.pillar.translate(0, (y0 + y1) / 2, cabZ + 0.05);
+    // the cabin is painted (its roof included); the windows are the same outline cut below the roof line,
+    // standing 8 mm proud of it, framed by A-, B- and C-pillars
+    const cw = W * 0.86;
+    G.cabin = extrude(s, cw, 0.06, Math.PI / 3);
+    G.glass = extrude(windowShape(s, y1 - 0.075, 0.056), cw + 0.016, 0.012, Math.PI / 3);
+    const V = (z, y) => new THREE.Vector2(z, y), dy = y1 - y0;
+    const aP = pillarGeo(V(zf, y0), V(zf - t.ws * 0.45, y0 + dy * 0.62), V(zf - t.ws, y1), V(1, 0.3), -0.01, 0.074, 0.07);
+    const cP = pillarGeo(V(zr + t.rw, y1), V(zr + t.rw * 0.3, y1 - dy * 0.25), V(zr, y0), V(-1, 0.3), -0.01, 0.074, 0.15);
+    const bP = rb(0.09, dy + 0.02, 0.1, 0.03); bP.translate(0, (y0 + y1) / 2, cabZ + 0.05);
+    G.pillars = [];
+    for (const sx of [-1, 1]) {
+      G.pillars.push(aP.clone().translate(sx * (cw / 2 + 0.012 - 0.035), 0, 0));
+      G.pillars.push(cP.clone().translate(sx * (cw / 2 + 0.012 - 0.075), 0, 0));
+      G.pillars.push(bP.clone().translate(sx * (cw / 2 + 0.012 - 0.045), 0, 0));
+    }
     G.headY = yb - 0.13;
-    G.mirrorZ = zf - 0.15; G.mirrorY = yb + 0.12;
+    G.mirrorZ = zf - 0.2; G.mirrorY = yb + 0.1; G.mirrorX = W / 2 + 0.05;
+    G.stalk = { x: (cw / 2 + W / 2 - 0.04) / 2, w: W / 2 - 0.04 - cw / 2 + 0.03 };
     G.cab = { zr, zf, y0, y1, cabZ };
-    if (t.police) G.doors = extrude(roundRect(zr - 0.05, zf + 0.1, base + 0.12, yb - 0.05, 0.08), W + 0.02, 0.08);
+    // a decal-thin panel over the doors, kept between the wheel arches (radius 0.5; the bevel adds 0.02)
+    const archGap = 0.5 + 0.02 + 0.06;
+    if (t.police) G.doors = extrude(roundRect(Math.max(zr - 0.05, -wheelZ + archGap), Math.min(zf + 0.1, wheelZ - archGap),
+      base + 0.14, yb - 0.07, 0.06), W + 0.008, 0.02);
   }
-  G.bumper = rb(W + 0.06, 0.2, 0.2, 0.06);
+  G.bumper = rb(W + 0.02, 0.19, 0.18, 0.06);
   G.grille = rb(W * 0.46, 0.16, 0.06, 0.025);
   typeGeo.set(type, G);
   return G;
@@ -211,25 +266,26 @@ function mergedFor(type, t) {
   L2.paint.push(prep(G.lower, 0, 0, 0));
   L2.glass.push(prep(G.glass, 0, 0, 0));
   if (G.sideGlass) L2.glass.push(prep(G.sideGlass, 0, 0, 0));
-  if (G.roof) L2.paint.push(prep(G.roof, 0, 0, 0));
-  if (G.pillar) L2.paint.push(prep(G.pillar, 0, 0, 0));
+  if (G.cabin) L2.paint.push(prep(G.cabin, 0, 0, 0));
+  for (const p of G.pillars ?? []) L2.paint.push(prep(p, 0, 0, 0));
   if (G.doors) L2.white.push(prep(G.doors, 0, 0, 0));
-  L2.trim.push(prep(G.bumper, 0, 0.36, h + BEV - 0.04, TRIM));
-  L2.trim.push(prep(G.bumper, 0, 0.36, -h - BEV + 0.04, TRIM));
+  L2.trim.push(prep(G.bumper, 0, 0.36, h + BEV - 0.05, TRIM));
+  L2.trim.push(prep(G.bumper, 0, 0.36, -h - BEV + 0.05, TRIM));
   L2.trim.push(prep(G.grille, 0, G.headY - 0.02, h + BEV - 0.01, TRIM));
   L2.trim.push(prep(PLATE, 0, 0.5, -h - BEV - 0.01, 0xe8e4d0));
   for (const sx of [-1, 1]) {
     L2.head.push(prep(HEAD, sx * (W / 2 - 0.34), G.headY, h + BEV - 0.03));
     L2.tail.push(prep(TAIL, sx * (W / 2 - 0.32), G.headY + 0.04, -h - BEV + 0.02));
-    L2.paint.push(prep(MIRROR, sx * (W / 2 + 0.06), G.mirrorY, G.mirrorZ));
+    L2.paint.push(prep(MIRROR, sx * G.mirrorX, G.mirrorY, G.mirrorZ));
+    if (G.stalk) L2.trim.push(prep(rb(G.stalk.w, 0.035, 0.06, 0.012), sx * G.stalk.x, G.mirrorY - 0.02, G.mirrorZ, TRIM));
   }
   if (t.police) {
     const c = G.cab;
-    L2.trim.push(prep(rb(W * 0.72, 0.08, 0.3, 0.03), 0, H + 0.03, c.cabZ, TRIM));
-    L2.red.push(prep(rb(W * 0.32, 0.12, 0.26, 0.04), -W * 0.18, H + 0.11, c.cabZ));
-    L2.blue.push(prep(rb(W * 0.32, 0.12, 0.26, 0.04), W * 0.18, H + 0.11, c.cabZ));
+    L2.trim.push(prep(rb(W * 0.72, 0.08, 0.3, 0.03), 0, H, c.cabZ, TRIM));   // sits on the roof (top at H - 0.04)
+    L2.red.push(prep(rb(W * 0.32, 0.12, 0.26, 0.04), -W * 0.18, H + 0.08, c.cabZ));
+    L2.blue.push(prep(rb(W * 0.32, 0.12, 0.26, 0.04), W * 0.18, H + 0.08, c.cabZ));
   }
-  if (t.taxi) L2.taxi.push(prep(rb(0.75, 0.22, 0.32, 0.05), 0, H + 0.1, G.cab.cabZ));
+  if (t.taxi) L2.taxi.push(prep(rb(0.75, 0.22, 0.32, 0.05), 0, H + 0.07, G.cab.cabZ));
   if (t.spoiler) {
     L2.paint.push(prep(rb(W * 0.94, 0.05, 0.34, 0.02), 0, G.yb + 0.3, -h + 0.28));
     for (const sx of [-1, 1]) L2.trim.push(prep(rb(0.06, 0.26, 0.12, 0.02), sx * W * 0.35, G.yb + 0.15, -h + 0.28, TRIM));

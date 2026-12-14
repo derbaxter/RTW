@@ -23,12 +23,14 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
   PMREM reflections (sky + a fake distant skyline ring) are rebuilt only when the sky changes. `scene.fog` is null.
 - `post.js`: `LookPass`, one full-screen pass: GTAO (from the scene depth, normals reconstructed, ≤900 px wide),
   height fog / aerial perspective, bloom (UnrealBloomPass driven from here at quarter res), AgX, grade, vignette, grain.
-- `vehicle.js`: car models (static parts merged per material, cached per type), arcade physics, `WheelPool` (all tyres/rims as 2 InstancedMeshes).
+- `vehicle.js`: car models (static parts merged per material, cached per type; cabins are painted with the glass set 8 mm proud
+  via `windowShape`, plus pillars. `extrude()`'s bevel grows a profile by `BEV`, so anything meant to show on a body surface must sit past it), arcade physics, `WheelPool` (all tyres/rims as 2 InstancedMeshes).
 - `traffic.js`: traffic AI, police AI, `VehicleManager`. `peds.js`: pedestrians/cops/gangs + `PedManager`.
-- `humanoid.js`: people, sculpted from lofted cross-sections (`loft`) that overlap at the joints, with a modelled face (eyes, lids,
-  nose, lips, ears) and clumped hair. Everything shares one vertex-coloured material (`BODY_MAT`); an 8×1 atlas gives each piece its
-  roughness/metalness (skin, cloth, leather, eye...). Pieces are merged per joint and cached by look; `humanoidLOD`. ~11.6k tris per
-  person: 34 people crowded close with shadows cost ~1.1 ms GPU on High. Shapes (cached by flags, `prebuildShapes()` at load)
+- `humanoid.js`: people, sculpted from lofted cross-sections (`loft`, optionally superelliptic) that overlap at the joints. The head is
+  one dense loft through `SKULL` rings, sculpted by `faceDz` (eye sockets, brow, cheekbones, chin); eyes, nose, lips and brows are
+  placed on it with `faceZ`. Hair is the skull pushed out along its normals above a hairline (`hairShell`, 3 styles + long). Everything shares one vertex-coloured material (`BODY_MAT`); an 8×1 atlas gives each piece its
+  roughness/metalness (skin, cloth, leather, eye...). Pieces are merged per joint and cached by look; `humanoidLOD`. ~13.2k tris per
+  person: 34 people crowded close with shadows cost ~1 ms GPU on High (no measurable change from the 11k version, 2026-12-13). Shapes (cached by flags, `prebuildShapes()` at load)
   are separate from colours (per-look palette), so a new look only fills a colour buffer (~1.3 ms).
 - `player.js`, `camera.js`, `input.js` (keyboard/mouse + Gamepad API mapping), `weapons.js` (hitscan), `wanted.js`, `missions.js`, `hud.js`, `fx.js`, `audio.js` (all WebAudio, no asset files).
 - `net.js`: P2P multiplayer (Trystero 0.27 / Nostr signalling + Metered TURN). Each client owns its own player and the car it drives;
