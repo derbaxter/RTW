@@ -173,6 +173,8 @@ export class Standup {
     this.sendArrival(id);
     if (this.votes.has('me')) this.sendVote(id);
   }
+  // a player reloaded the page: their new page has no arrival or vote, so stop counting the old ones
+  peerReset(id) { this.arr.delete(id); this.votes.delete(id); }
   onRound(d) {
     const r = d.r | 0;
     if (r > this.round) this.begin(r);

@@ -5,10 +5,11 @@
 
 const KEY_STORE = 'rtw-relay-key';
 
-// per tab, so a reload rejoins as the same player (no "left/joined" for the others)
-function sessionKey() {
+// per tab, so a reload rejoins as the same player (no "left/joined" for the others). A duplicated tab
+// copies it: the server then hands the id to the newer tab, and the older one takes a fresh key.
+function sessionKey(fresh = false) {
   try {
-    let k = sessionStorage.getItem(KEY_STORE);
+    let k = fresh ? null : sessionStorage.getItem(KEY_STORE);
     if (!k) {
       const b = crypto.getRandomValues(new Uint8Array(18));
       k = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -21,10 +22,10 @@ function sessionKey() {
 }
 
 export function joinRelay(url, app, room) {
-  const key = sessionKey();
+  let key = sessionKey();
   const actions = new Map();
   const peers = new Set();
-  let onJoin = () => {}, onLeave = () => {}, onError = () => {};
+  let onJoin = () => {}, onLeave = () => {}, onError = () => {}, onSelf = () => {}, selfId = null;
   let ws = null, welcomed = false, everWelcomed = false, closed = false, fails = 0, retryT = 0;
   let resolveSelf;
   const self = new Promise((r) => { resolveSelf = r; });
@@ -49,6 +50,13 @@ export function joinRelay(url, app, room) {
       ws = null;
       if (closed) return;
       if (e.code === 4001) return; // room full: handled by the 'full' item
+      if (e.code === 4000) {
+        // another tab connected with our key (a duplicated tab): become a new player
+        key = sessionKey(true);
+        for (const id of [...peers]) { peers.delete(id); onLeave({ peerId: id }); }
+        connect();
+        return;
+      }
       scheduleRetry();
     };
     ws.onerror = () => { /* onclose follows */ };
@@ -72,6 +80,8 @@ export function joinRelay(url, app, room) {
     if (m.t === 'welcome') {
       welcomed = everWelcomed = true; fails = 0;
       resolveSelf({ peerId: m.id });
+      if (selfId && selfId !== m.id) onSelf(m.id);
+      selfId = m.id;
       const now = new Set(m.peers || []);
       // after a reconnect: whoever left meanwhile is gone, whoever arrived is new
       for (const id of [...peers]) if (!now.has(id)) { peers.delete(id); onLeave({ peerId: id }); }
@@ -111,6 +121,7 @@ export function joinRelay(url, app, room) {
     onPeerJoin(fn) { onJoin = fn; },
     onPeerLeave(fn) { onLeave = fn; },
     onError(fn) { onError = fn; },
+    onSelf(fn) { onSelf = fn; },
     getSelf() { return self; },
     leave() {
       closed = true;

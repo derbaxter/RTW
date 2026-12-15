@@ -203,6 +203,8 @@ export class Net {
       }
     });
     room.getSelf().then((s) => { if (room === this.room) this.selfId = s.peerId; }).catch(() => {});
+    // relay: a tab that loses its id to a duplicate of itself rejoins under a new one
+    room.onSelf?.((id) => { if (room === this.room) { this.selfId = id; this.status(); } });
     // tell the others right away instead of waiting for the connection to time out
     if (!this.pagehide) {
       this.pagehide = true;
@@ -377,13 +379,25 @@ export class Net {
   onHi(d, id) {
     const r = this.remote(id);
     const first = !r.greeted;
+    const since = typeof d.s === 'number' ? d.s : Infinity;
+    // same id, new page: they reloaded and the relay gave them their place back before anyone saw them
+    // leave. Their new page knows nobody yet, so greet them again as if they had just joined.
+    const rejoined = !first && since !== r.since;
     r.name = cleanName(d.n);
-    r.since = typeof d.s === 'number' ? d.s : Infinity;
+    r.since = since;
     r.greeted = true;
     if (r.tagKey !== r.name + r.wl) r.drawTag();
     if (first) {
       this.feed(`${r.name} joined`);
       this.g.audio.pickup();
+    }
+    if (rejoined) {
+      r.snaps.length = 0; r.off = null; r.hasState = false; r.stale = false;
+      if (r.car) this.releaseCar(r);
+      this.g.standup.peerReset(id);
+      this.tx(this.aHi, this.hello(), id);
+      if (this.isHost()) this.tx(this.aClk, this.clock(), id);
+      this.g.standup.peerJoined(id);
     }
     this.status();
   }
@@ -394,10 +408,12 @@ export class Net {
     const now = performance.now() / 1000;
     r.lastRx = now;
     if (r.stale) { r.stale = false; this.status(); }
+    let last = r.snaps[r.snaps.length - 1];
+    // their clock jumped back: a reloaded page (its clock starts at 0 again), so start over
+    if (last && d.t < last.t - 2) { r.snaps.length = 0; r.off = null; last = null; }
     const off = now - d.t;
     if (r.off === null || off < r.off) r.off = off;
     else r.off += (off - r.off) * 0.02;
-    const last = r.snaps[r.snaps.length - 1];
     if (last && d.t <= last.t) return;
     r.snaps.push(d);
     if (r.snaps.length > 40) r.snaps.shift();

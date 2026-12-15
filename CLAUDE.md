@@ -43,7 +43,7 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
   are separate from colours (per-look palette), so a new look only fills a colour buffer (~1.3 ms).
 - `player.js`, `camera.js`, `input.js` (keyboard/mouse + Gamepad API mapping), `weapons.js` (hitscan), `wanted.js`, `missions.js`, `hud.js`, `fx.js`, `audio.js` (all WebAudio, no asset files).
 - `net.js`: multiplayer over one of two transports with the same room API: `relay.js` (WebSocket to `server/relay.mjs`,
-  rooms of up to 64, reconnects keep the player's id via a per-tab key) or P2P (Trystero 0.27 / Nostr signalling + Metered
+  rooms of up to 64, reconnects keep the player's id via a per-tab key; a reload that comes back inside the server's 8 s grace is noticed by its new `hi.s` and greeted again, and a duplicated tab that loses its id (close 4000) takes a fresh key) or P2P (Trystero 0.27 / Nostr signalling + Metered
   TURN; also the fallback when the relay can't be reached). Each client owns its own player and the car it drives;
   ambient traffic, peds, police and missions are local. Remote cars are "ghost" `Vehicle`s with `v.remote = peerId` (no local physics,
   `damage()` ignored); damage is applied by the victim via `hit` messages; car explosions broadcast `boom` by `v.netId`.
