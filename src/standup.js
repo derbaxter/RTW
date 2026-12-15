@@ -1,4 +1,5 @@
-// Online mode: the stand-up race. Every round the room gets one meeting spot far from where players
+// Online mode: the stand-up race. It opens with a warm-up: the spot stays hidden while the team joins,
+// and once 3 in 4 of the room are ready (N) everyone is put back on the start line for a 3-2-1. Every round the room gets one meeting spot far from where players
 // start; everyone races there, and once 3 in 4 of the room have made it the roll call for the daily
 // stand-up is complete. The next stand-up moves somewhere else across town once 3 in 4 players
 // have said they're ready for it (N / d-pad up), so a player who walked away can't hold up the room.
@@ -13,6 +14,7 @@ import { BLOCKS, districtAt } from './city.js';
 const RADIUS = 10;        // how close counts as "at the stand-up" (m)
 const MIN_DIST = 330;     // a new spot is at least this far from where the round starts (m)
 const COLOR = '#7dff9a';
+const COUNTDOWN = 3;       // s on the start line before the first spot is revealed
 const QUORUM = 0.75;       // share of the room that must arrive (roll call) and then vote ready (next stand-up)
 const quorum = (n) => Math.ceil(n * QUORUM - 1e-9);
 
@@ -42,6 +44,8 @@ export class Standup {
     this.complete = false;   // everyone in the room is at the spot
     this.announced = false;  // the roll call result was shown this round
     this.uiT = 0;
+    this.count = 0;          // countdown left before the spot is revealed (s)
+    this.warm = false;       // the warm-up was announced
     this.panel = document.getElementById('rollcall');
 
     // candidate spots: the sidewalk corner next to every intersection, plus the docks
@@ -70,7 +74,7 @@ export class Standup {
     g.scene.add(this.beam);
   }
 
-  get active() { return this.g.net.online && this.round > 0; }
+  get active() { return this.g.net.online && this.round > 0 && this.count <= 0; }
 
   // the spot for round r: the same on every client in the room
   spotFor(r) {
@@ -86,6 +90,8 @@ export class Standup {
   begin(r, announce = true) {
     if (r <= this.round) return;
     const g = this.g;
+    // leaving the warm-up: everyone starts the first race from the same line at the same moment
+    const fromWarm = this.round === 0;
     this.round = r;
     this.spot = this.spotFor(r);
     this.t = 0;
@@ -95,15 +101,30 @@ export class Standup {
     this.announced = false;
     this.uiT = 0;
     this.beam.position.set(this.spot.x, 0, this.spot.z);
-    this.beam.visible = true;
     this.panel?.classList.remove('hidden');
+    if (fromWarm) { this.lineUp(); this.count = COUNTDOWN; this.tick = COUNTDOWN + 1; this.beam.visible = false; return; }
+    this.reveal(announce);
+  }
+
+  reveal(announce = true) {
+    const g = this.g, r = this.round;
+    this.beam.visible = true;
     if (announce) {
       const sub = r === 1
-        ? `Room <b>${esc(g.net.code)}</b> · invite link on the pause screen (M)<br>Today's stand-up is in <b>${this.spot.name}</b>. Race there: roll call needs everyone.`
+        ? `Today's stand-up is in <b>${this.spot.name}</b>. Race there!`
         : `The next stand-up is in <b>${this.spot.name}</b>. Race there!`;
-      g.hud.big(r === 1 ? 'Stand-up race' : 'New stand-up', sub, 6, COLOR);
+      g.hud.big(r === 1 ? 'Go!' : 'New stand-up', sub, r === 1 ? 4 : 6, COLOR);
       g.audio.checkpoint();
     }
+  }
+
+  // back to the start line on foot, with a car parked where it was at the start
+  lineUp() {
+    const g = this.g, pl = g.player, o = this.origin;
+    if (pl.vehicle) pl.exitVehicle(true);
+    if (!pl.dead) { pl.placeAt(o.x, o.z, Math.PI); g.camRig.yaw = Math.PI; }
+    g.wanted.clear();
+    if (!g.vehicles.occupied(o.x + 4, o.z - 3.6, 3)) g.vehicles.spawnParked(o.x + 4, o.z - 3.6, -Math.PI / 2, 'muscle');
   }
 
   // ---------------------------------------------------------------- network
@@ -115,7 +136,7 @@ export class Standup {
   }
   sendVote(target) {
     const n = this.g.net;
-    if (this.round) n.tx(n.aVote, { r: this.round, v: this.votes.has('me') ? 1 : 0 }, target);
+    n.tx(n.aVote, { r: this.round, v: this.votes.has('me') ? 1 : 0 }, target); // round 0: ready for the first race
   }
   peerJoined(id) {
     if (this.g.net.isHost()) this.sendRound(id);
@@ -143,18 +164,19 @@ export class Standup {
     const had = this.votes.has(id);
     if (d.v) this.votes.add(id); else this.votes.delete(id);
     const rem = this.g.net.remotes.get(id);
-    if (rem?.greeted && !had && d.v) this.g.net.feed(`${rem.name} is ready for the next stand-up`);
+    if (rem?.greeted && !had && d.v) this.g.net.feed(`${rem.name} is ready for the ${r ? 'next stand-up' : 'race'}`);
   }
 
   rank(t) { let n = 1; for (const v of this.arr.values()) if (v < t) n++; return n; }
 
   // everyone currently in the room, with where they are
   people() {
-    const g = this.g, s = this.spot, P = g.player.getPos();
-    const out = [{ id: 'me', name: g.net.name + ' (you)', d: Math.hypot(P.x - s.x, P.z - s.z), me: true }];
+    const g = this.g, s = this.count > 0 ? null : this.spot, P = g.player.getPos();
+    const dist = (x, z) => (s ? Math.hypot(x - s.x, z - s.z) : null);
+    const out = [{ id: 'me', name: g.net.name + ' (you)', d: dist(P.x, P.z), me: true }];
     for (const r of g.net.remotes.values()) {
       if (!r.greeted || r.stale) continue;
-      out.push({ id: r.id, name: r.name, d: r.hasState ? Math.hypot(r.x - s.x, r.z - s.z) : null, css: r.css });
+      out.push({ id: r.id, name: r.name, d: r.hasState ? dist(r.x, r.z) : null, css: r.css });
     }
     for (const p of out) { p.t = this.arr.get(p.id); p.ready = this.votes.has(p.id); }
     return out;
@@ -164,10 +186,14 @@ export class Standup {
   update(dt) {
     const g = this.g, net = g.net;
     if (!net.online) {
-      if (this.round) { this.round = 0; this.beam.visible = false; this.panel?.classList.add('hidden'); }
+      if (this.round || this.warm) {
+        this.round = 0; this.count = 0; this.warm = false; this.votes.clear();
+        this.beam.visible = false; this.panel?.classList.add('hidden');
+      }
       return;
     }
-    if (!this.round) this.begin(1, false);
+    if (!this.round) { this.warmUp(dt); return; }
+    if (this.count > 0) { this.countDown(dt); return; }
     const pl = g.player, s = this.spot;
     const P = pl.getPos();
     if (!this.arr.has('me')) {
@@ -222,6 +248,83 @@ export class Standup {
       + (hereNeed < people.length ? ` · ${hereN}/${people.length} here, ${hereNeed} needed` : '');
     g.hud.objective(obj);
     this.drawPanel(people);
+  }
+
+  // ---------------------------------------------------------------- before the first race
+  // the warm-up: drive around while the team joins; the host starts the race once QUORUM is ready
+  warmUp(dt) {
+    const g = this.g, net = g.net;
+    const key = g.btn('D-pad ↑', 'D-pad ↑', 'N');
+    if (!this.warm) {
+      this.warm = true;
+      this.uiT = 0;
+      this.panel?.classList.remove('hidden');
+      g.hud.big('Stand-up race', `Room <b>${esc(net.code)}</b> · invite link on the pause screen (M)<br>`
+        + `Warm up while the team joins. Press <b>${key}</b> when you're ready to race.`, 7, COLOR);
+      g.audio.checkpoint();
+    }
+    if (!g.paused && g.input.hit('KeyN')) {
+      if (this.votes.has('me')) this.votes.delete('me'); else this.votes.add('me');
+      this.sendVote();
+      g.audio.pickup();
+      this.uiT = 0;
+    }
+    const people = this.people();
+    const readyN = people.filter((p) => p.ready).length, need = quorum(people.length);
+    if (readyN >= need && net.isHost()) { this.begin(1); this.sendRound(); return; }
+
+    this.uiT -= dt;
+    if (this.uiT > 0) return;
+    this.uiT = 0.25;
+    const ready = `${readyN}/${people.length} ready` + (need < people.length ? `, ${need} needed` : '');
+    const waiting = people.filter((p) => !p.ready);
+    g.hud.objective(this.votes.has('me')
+      ? `You're ready · waiting on ${nameList(waiting)} · ${ready} · ${key} to take it back`
+      : `<b>Warm-up</b> · press <b>${key}</b> when you're ready to race to the stand-up · ${ready}`);
+    this.drawWarmPanel(people);
+  }
+
+  // held on the start line; the spot is revealed on GO
+  countDown(dt) {
+    const g = this.g, o = this.origin, pl = g.player;
+    this.count -= dt;
+    if (!pl.dead && !pl.vehicle) pl.placeAt(o.x, o.z, pl.heading);
+    const v = pl.vehicle; // jumped in the car early: it waits on the line too
+    if (v) { v.hold ??= { x: v.x, z: v.z }; v.x = v.hold.x; v.z = v.hold.z; v.vx = v.vz = v.speed = 0; }
+    const n = Math.ceil(this.count);
+    if (n > 0 && n < this.tick) {
+      this.tick = n;
+      g.hud.big(String(n), 'Get ready: the stand-up spot is revealed on GO', 1.1, COLOR);
+      g.audio.tone({ f0: 660, dur: 0.15, vol: 0.3, type: 'triangle' });
+    }
+    if (this.count <= 0) {
+      this.count = 0;
+      this.t = 0;
+      if (pl.vehicle) delete pl.vehicle.hold;
+      g.audio.tone({ f0: 1320, dur: 0.35, vol: 0.35, type: 'triangle' });
+      this.reveal();
+      return;
+    }
+    g.hud.objective(`Starting in <b>${n}</b>`);
+    this.drawWarmPanel(this.people());
+  }
+
+  drawWarmPanel(people) {
+    if (!this.panel) return;
+    const small = people.length >= SMALL_FROM;
+    const rowH = small ? ROW_H_SMALL : ROW_H, headH = small ? HEAD_H_SMALL : HEAD_H;
+    const maxRows = Math.max(3, Math.floor((innerHeight - PANEL_TOP - PANEL_BOTTOM - PANEL_PAD - headH) / rowH));
+    // you first, then whoever isn't ready yet
+    const list = people.slice().sort((a, b) => (b.me - a.me) || (a.ready - b.ready));
+    const shown = list.slice(0, list.length > maxRows ? maxRows - 1 : maxRows), hidden = list.length - shown.length;
+    const readyN = people.filter((p) => p.ready).length;
+    const row = (p) => `<div class="${p.ready ? 'here' : 'away'}${p.me ? ' me' : ''}"><i>${p.ready ? '✓' : '·'}</i>`
+      + `<span>${esc(p.name)}</span>${p.ready ? '<b>READY</b>' : ''}<em></em></div>`;
+    const head = this.round ? `On the start line <small>${people.length}</small>` : `Warm-up <small>${readyN}/${people.length} ready</small>`;
+    const html = `<h4>${head}</h4>` + shown.map(row).join('')
+      + (hidden ? `<div class="more"><i></i><span>+${hidden} more</span></div>` : '');
+    this.panel.classList.toggle('small', small);
+    if (html !== this.lastPanel) { this.panel.innerHTML = html; this.lastPanel = html; }
   }
 
   drawPanel(people) {

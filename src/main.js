@@ -253,8 +253,7 @@ class Game {
       document.body.classList.add('online');
       document.getElementById('netpanel').classList.remove('hidden');
       document.getElementById('invite').value = this.net.inviteLink();
-      go();
-      this.standup.begin(1);
+      go(); // the stand-up warm-up starts on the next update
     });
     const copyBtn = document.getElementById('copyinvite');
     document.getElementById('netpanel').addEventListener('click', (e) => e.stopPropagation());

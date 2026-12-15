@@ -44,7 +44,8 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
   TURN; also the fallback when the relay can't be reached). Each client owns its own player and the car it drives;
   ambient traffic, peds, police and missions are local. Remote cars are "ghost" `Vehicle`s with `v.remote = peerId` (no local physics,
   `damage()` ignored); damage is applied by the victim via `hit` messages; car explosions broadcast `boom` by `v.netId`.
-- `standup.js`: the online mode (story missions are solo only). Everyone races to a "daily stand-up" spot; roll call completes
+- `standup.js`: the online mode (story missions are solo only). It opens with a warm-up (round 0, spot hidden) until 75% of
+  the room is ready (N); then everyone is put back on the start line for a 3 s countdown and the spot is revealed. Everyone races to a "daily stand-up" spot; roll call completes
   when 75% of the room is there; the host starts the next round once 75% of the room has voted ready (N / d-pad up). The roll
   call panel goes compact from 11 people and is capped to the window height (overflow collapses into "+N more"). The spot comes
   from hash(room code, round), so it needs no sync; `rnd` carries the round number (host), `arr` each player's own travel time,
