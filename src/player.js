@@ -207,7 +207,8 @@ export class Player {
       const [lx, lz] = toLocal(v, this.x, this.z);
       if (Math.abs(lx) > v.t.wid / 2 + 0.35 || Math.abs(lz) > v.t.len / 2 + 0.35) continue;
       const spd = Math.hypot(v.vx, v.vz);
-      if (spd > 5 && this.carHitCd <= 0 && this.y < v.y + 0.8) {
+      // another player's car: their client decides the hit (net.js runOver), this only keeps us out of it
+      if (spd > 5 && !v.remote && this.carHitCd <= 0 && this.y < v.y + 0.8) {
         this.carHitCd = 0.8;
         this.takeDamage(spd * 2.2, 'car');
         this.vx = v.vx * 1.2; this.vz = v.vz * 1.2; this.vy = 4; this.grounded = false;

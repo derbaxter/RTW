@@ -10,6 +10,7 @@ import { createHumanoid, animateHumanoid, setDead, humanoidLOD } from './humanoi
 import { Vehicle } from './vehicle.js';
 import { WEAPONS, hitscan } from './weapons.js';
 import { wrapAngle } from './util.js';
+import { toLocal } from './physics.js';
 
 const APP_ID = 'run-this-world-rtw-v1';
 
@@ -40,6 +41,8 @@ function relayUrl() {
 const SEND_DT = 1 / 15;     // state packets per second
 const DELAY = 0.12;         // remote entities are drawn this far in the past (s)
 const COLORS = ['#2f7bd9', '#2fae5a', '#e0a020', '#8e44c9', '#16a5a5', '#d94f8a', '#e8e8e8', '#ff7a1a'];
+const RUN_MIN = 4.5;        // m/s: a car this fast knocks a player down (same as pedestrians)
+const RUN_DMG = 7;          // damage per m/s of the car, as for pedestrians
 const SKINS = [0xf1c27d, 0xd9a066, 0xa66a3f, 0x7a4a2a, 0xe8b996];
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -84,6 +87,7 @@ class Remote {
     this.lastRx = performance.now() / 1000; this.stale = false;
     this.x = 0; this.y = 0; this.z = 0; this.h = 0; this.phase = 0;
     this.onFoot = false; this.dead = 0; this.wl = 0;
+    this.runCd = 0;          // s until our car can knock them down again
     this.car = null; this.carId = null;
     this.model = createHumanoid({ skin: SKINS[(h >> 4) % SKINS.length], shirt: col, sleeves: col, pants: 0x23262d, hair: 0x18120e, shoes: 0xeeeeee });
     this.model.visible = false;
@@ -311,6 +315,7 @@ export class Net {
       this.render(r, now, dt);
     }
 
+    this.runOver(dt);
     // keep the local player from walking through remote players
     const p = g.player;
     if (!p.vehicle && !p.dead) {
@@ -319,6 +324,27 @@ export class Net {
         const dx = p.x - r.x, dz = p.z - r.z, d = Math.hypot(dx, dz);
         if (d < 0.7 && d > 1e-4) { p.x = r.x + (dx / d) * 0.7; p.z = r.z + (dz / d) * 0.7; }
       }
+    }
+  }
+
+  // the driver decides run-overs, as the shooter decides shots: what hits on their screen counts, and the
+  // victim applies it (onHit 'v'). Otherwise lag on both sides lets a car pass straight through people.
+  runOver(dt) {
+    const g = this.g, v = g.player.vehicle;
+    for (const r of this.remotes.values()) if (r.runCd > 0) r.runCd -= dt;
+    if (!v || v.dead) return;
+    const spd = Math.hypot(v.vx, v.vz);
+    if (spd < RUN_MIN) return;
+    for (const r of this.remotes.values()) {
+      if (!r.hasState || r.stale || !r.onFoot || r.dead || r.runCd > 0) continue;
+      if (Math.abs(v.x - r.x) > 5 || Math.abs(v.z - r.z) > 5 || r.y > v.y + 0.8) continue;
+      const [lx, lz] = toLocal(v, r.x, r.z);
+      if (Math.abs(lx) > v.t.wid / 2 + 0.35 || Math.abs(lz) > v.t.len / 2 + 0.35) continue;
+      r.runCd = 1;
+      this.tx(this.aHit, { d: r2(spd * RUN_DMG), k: 'v', v: [r2(v.vx), r2(v.vz)] }, r.id);
+      g.fx.blood(r.x, r.y + 1, r.z, v.vx, v.vz);
+      g.audio.thud(0);
+      v.vx *= 0.92; v.vz *= 0.92;
     }
   }
 
@@ -453,6 +479,15 @@ export class Net {
       if (p.vehicle || p.dead) return;
       p.takeDamage(dmg, 'shot');
       g.fx.blood(p.x, p.y + 1.2, p.z, 0, 0);
+    } else if (d.k === 'v') {
+      // run over by their car (see runOver)
+      if (p.vehicle || p.dead || p.carHitCd > 0) return;
+      const vx = +d.v?.[0] || 0, vz = +d.v?.[1] || 0;
+      p.carHitCd = 0.8;
+      p.takeDamage(dmg, 'car');
+      p.vx = vx * 1.2; p.vz = vz * 1.2; p.vy = 4; p.grounded = false; p.knockT = 0.7;
+      g.fx.blood(p.x, p.y + 1, p.z, vx, vz);
+      g.audio.thud(0);
     } else if (d.k === 'c') {
       const v = g.vehicles.list.find((x) => x.netId === d.n && !x.remote);
       if (!v) return;
