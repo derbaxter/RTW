@@ -9,12 +9,16 @@
 // when QUORUM of the room has voted.
 // Each player reports their own travel time; everyone sorts the roll call by those times.
 import * as THREE from 'three';
-import { BLOCKS, districtAt } from './city.js';
+import { BLOCKS, ROAD, districtAt } from './city.js';
 
 const RADIUS = 10;        // how close counts as "at the stand-up" (m)
 const MIN_DIST = 330;     // a new spot is at least this far from where the round starts (m)
 const COLOR = '#7dff9a';
 const COUNTDOWN = 3;       // s on the start line before the first spot is revealed
+// starting grid: the four roads out of the crossroads, east first; on each, a car on both curbs every GRID_DT m
+const ARMS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const GRID_T0 = 12, GRID_DT = 6.5; // m from the crossroads to the first car / between cars (8 fit a block)
+const CURB = 5.6, STAND = 8;       // m from the road centre: parked cars, players on the sidewalk
 const QUORUM = 0.75;       // share of the room that must arrive (roll call) and then vote ready (next stand-up)
 const quorum = (n) => Math.ceil(n * QUORUM - 1e-9);
 
@@ -62,6 +66,7 @@ export class Standup {
     this.spots.push({ ...c.landmarks.docks.target });
     for (const s of this.spots) s.name = districtAt(s.x, s.z);
     this.origin = c.sidewalkMid(4, 4, 'n'); // where players join
+    this.grid = c.nodePos(4, 4);            // the crossroads the first race starts from
 
     // same material type as the mission beam, so it shares that (already compiled) shader
     const geo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true);
@@ -118,13 +123,37 @@ export class Standup {
     }
   }
 
-  // back to the start line on foot, with a car parked where it was at the start
+  // back to the start line on foot, each player next to their own car. Everyone gets the same model, parked
+  // along both curbs of the four roads out of the crossroads by the start, pointing away from it: 8 curbs x 8
+  // cars holds a full room of 64, and every car has the open road beside it, so nobody is boxed in. Slots go by
+  // sorted player id (every client builds the same grid) and fill the spots nearest the crossroads first, the
+  // two curbs of one road at a time, so two players start side by side. Cars are local, but when a player
+  // drives off in theirs, everyone else's copy of it is swapped for their ghost (net.js attachCar).
   lineUp() {
-    const g = this.g, pl = g.player, o = this.origin;
+    const g = this.g, pl = g.player, c = this.grid;
     if (pl.vehicle) pl.exitVehicle(true);
-    if (!pl.dead) { pl.placeAt(o.x, o.z, Math.PI); g.camRig.yaw = Math.PI; }
     g.wanted.clear();
-    if (!g.vehicles.occupied(o.x + 4, o.z - 3.6, 3)) g.vehicles.spawnParked(o.x + 4, o.z - 3.6, -Math.PI / 2, 'muscle');
+    const ids = [g.net.selfId || '', ...this.people().filter((p) => !p.me).map((p) => p.id)].sort();
+    const mine = Math.max(0, ids.indexOf(g.net.selfId || ''));
+    const slots = ids.map((_, k) => {
+      const [dx, dz] = ARMS[(k >> 1) % 4], side = k & 1 ? -1 : 1, t = GRID_T0 + Math.floor(k / 8) * GRID_DT;
+      const rx = -dz * side, rz = dx * side; // across the road, towards this curb
+      return {
+        x: c.x + dx * t + rx * CURB, z: c.z + dz * t + rz * CURB, h: Math.atan2(dx, dz),
+        px: c.x + dx * t + rx * STAND, pz: c.z + dz * t + rz * STAND, ph: Math.atan2(-rx, -rz),
+      };
+    });
+    // clear the four roads of traffic, parked cars and the warm-up car (never one someone is driving)
+    const reach = GRID_T0 + 8 * GRID_DT;
+    for (const v of [...g.vehicles.list]) {
+      if (v.remote || v === pl.vehicle) continue;
+      const ax = Math.abs(v.x - c.x), az = Math.abs(v.z - c.z);
+      if ((ax < ROAD / 2 + 2 && az < reach) || (az < ROAD / 2 + 2 && ax < reach)) g.vehicles.remove(v);
+    }
+    for (const s of slots) g.vehicles.spawnParked(s.x, s.z, s.h, 'muscle');
+    const s = slots[mine];
+    this.start = { x: s.px, z: s.pz };
+    if (!pl.dead) { pl.placeAt(s.px, s.pz, s.ph); g.camRig.yaw = s.ph; }
   }
 
   // ---------------------------------------------------------------- network
@@ -286,7 +315,7 @@ export class Standup {
 
   // held on the start line; the spot is revealed on GO
   countDown(dt) {
-    const g = this.g, o = this.origin, pl = g.player;
+    const g = this.g, o = this.start || this.origin, pl = g.player;
     this.count -= dt;
     if (!pl.dead && !pl.vehicle) pl.placeAt(o.x, o.z, pl.heading);
     const v = pl.vehicle; // jumped in the car early: it waits on the line too

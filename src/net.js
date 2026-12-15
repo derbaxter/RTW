@@ -552,7 +552,7 @@ export class Net {
     if (v && v === g.player.vehicle) { v.netId = newNetId(); v = null; }
     if (v && v.remote && v.remote !== r.id) v = null;
     if (!v) {
-      // the car they just took may exist here too (e.g. the shared starting car): replace it
+      // the car they just took may exist here too (e.g. their car on the stand-up starting grid): replace it
       for (const o of [...g.vehicles.list]) {
         if (o.remote || o === g.player.vehicle || o.keep || o.dead || o.type !== c.ty) continue;
         if (Math.hypot(o.x - c.p[0], o.z - c.p[2]) < 3) g.vehicles.remove(o);
