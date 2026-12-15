@@ -1,8 +1,9 @@
 // Online mode: the stand-up race. It opens with a warm-up: the spot stays hidden while the team joins,
-// and once 3 in 4 of the room are ready (N) everyone is put back on the start line for a 3-2-1. Every round the room gets one meeting spot far from where players
+// and once 3 in 4 of the room are ready (N) everyone is put back on the start line for a 5-4-3-2-1. Every round the room gets one meeting spot far from where players
 // start; everyone races there, and once 3 in 4 of the room have made it the roll call for the daily
 // stand-up is complete. The next stand-up moves somewhere else across town once 3 in 4 players
 // have said they're ready for it (N / d-pad up), so a player who walked away can't hold up the room.
+// Every round starts the same way: back on the starting grid with fresh cars, a 5-second countdown, then the spot.
 //
 // No authority is needed for the spot: it is derived from the room code and the round number, so
 // every client picks the same one. Votes are broadcast; the host (oldest player) starts the next round
@@ -12,9 +13,9 @@ import * as THREE from 'three';
 import { BLOCKS, MID, ROAD, districtAt } from './city.js';
 
 const RADIUS = 10;        // how close counts as "at the stand-up" (m)
-const MIN_DIST = 330;     // a new spot is at least this far from where the round starts (m)
+const MIN_DIST = 330;     // a spot is at least this far from the starting grid (m)
 const COLOR = '#7dff9a';
-const COUNTDOWN = 3;       // s on the start line before the first spot is revealed
+const COUNTDOWN = 5;       // s on the start line before the spot is revealed
 // starting grid: the four roads out of the crossroads, east first; on each, a car on both curbs every GRID_DT m
 const ARMS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const GRID_T0 = 12, GRID_DT = 6.5; // m from the crossroads to the first car / between cars (8 fit a block)
@@ -66,7 +67,7 @@ export class Standup {
     this.spots.push({ ...c.landmarks.docks.target });
     for (const s of this.spots) s.name = districtAt(s.x, s.z);
     this.origin = c.sidewalkMid(MID, MID, 'n'); // where players join
-    this.grid = c.nodePos(MID, MID);            // the crossroads the first race starts from
+    this.grid = c.nodePos(MID, MID);            // the crossroads every race starts from
 
     // same material type as the mission beam, so it shares that (already compiled) shader
     const geo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true);
@@ -81,22 +82,22 @@ export class Standup {
 
   get active() { return this.g.net.online && this.round > 0 && this.count <= 0; }
 
-  // the spot for round r: the same on every client in the room
+  // the spot for round r: the same on every client in the room. Every race starts from the grid, so each
+  // spot is far from there, and in another part of town from the one before it.
   spotFor(r) {
-    let prev = this.origin, s = null;
+    const o = this.origin, d = (p, q) => Math.hypot(p.x - q.x, p.z - q.z);
+    let prev = null, s = null;
     for (let k = 1; k <= r; k++) {
-      const far = this.spots.filter((p) => Math.hypot(p.x - prev.x, p.z - prev.z) >= MIN_DIST);
+      const far = this.spots.filter((p) => d(p, o) >= MIN_DIST && (!prev || (d(p, prev) >= MIN_DIST && p.name !== prev.name)));
       s = far[hash(`${this.g.net.code}:${k}`) % far.length];
       prev = s;
     }
     return s;
   }
 
-  begin(r, announce = true) {
+  // every round: everyone starts from the same line at the same moment, and the spot is revealed on GO
+  begin(r) {
     if (r <= this.round) return;
-    const g = this.g;
-    // leaving the warm-up: everyone starts the first race from the same line at the same moment
-    const fromWarm = this.round === 0;
     this.round = r;
     this.spot = this.spotFor(r);
     this.t = 0;
@@ -106,21 +107,21 @@ export class Standup {
     this.announced = false;
     this.uiT = 0;
     this.beam.position.set(this.spot.x, 0, this.spot.z);
+    this.beam.visible = false;
     this.panel?.classList.remove('hidden');
-    if (fromWarm) { this.lineUp(); this.count = COUNTDOWN; this.tick = COUNTDOWN + 1; this.beam.visible = false; return; }
-    this.reveal(announce);
+    this.lineUp();
+    this.count = COUNTDOWN;
+    this.tick = COUNTDOWN + 1;
   }
 
-  reveal(announce = true) {
-    const g = this.g, r = this.round;
+  reveal() {
+    const g = this.g;
     this.beam.visible = true;
-    if (announce) {
-      const sub = r === 1
-        ? `Today's stand-up is in <b>${this.spot.name}</b>. Race there!`
-        : `The next stand-up is in <b>${this.spot.name}</b>. Race there!`;
-      g.hud.big(r === 1 ? 'Go!' : 'New stand-up', sub, r === 1 ? 4 : 6, COLOR);
-      g.audio.checkpoint();
-    }
+    const sub = this.round === 1
+      ? `Today's stand-up is in <b>${this.spot.name}</b>. Race there!`
+      : `The next stand-up is in <b>${this.spot.name}</b>. Race there!`;
+    g.hud.big('Go!', sub, 4, COLOR);
+    g.audio.checkpoint();
   }
 
   // back to the start line on foot, each player next to their own car. Everyone gets the same model, parked
