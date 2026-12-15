@@ -7,7 +7,9 @@ import {
   storefrontTextures, radialTexture, waterNormalTexture,
 } from './textures.js';
 
-export const BLOCKS = 8;          // blocks per side
+export const BLOCKS = 12;         // blocks per side (even; 8 -> 12 cost ~0.5 ms GPU on the M2, 2026-12-14)
+export const MID = BLOCKS / 2;    // the central crossroads is node (MID, MID)
+const OFF = MID - 4;              // hand-placed blocks below are laid out for 8x8 and kept around the centre
 export const ROAD = 14;           // road width
 export const BLOCK = 60;          // block size (incl. sidewalk)
 export const CELL = BLOCK + ROAD; // 74
@@ -20,14 +22,14 @@ export const WORLD_LIMIT = EDGE + 22;
 export const roadCoord = (i) => -HALF + i * CELL;
 export const clampNode = (n) => clamp(n, 0, BLOCKS);
 
-const SPECIAL = {
+const SPECIAL = Object.fromEntries(Object.entries({
   '1,6': 'hospital',
   '6,6': 'police',
   '6,1': 'garage',
   '3,3': 'park',
   '4,3': 'park',
   '1,1': 'lot',
-};
+}).map(([k, v]) => [k.split(',').map((n) => +n + OFF).join(','), v]));
 
 export function districtAt(x, z) {
   if (x > EDGE + 2) return 'The Docks';
@@ -476,7 +478,7 @@ export class City {
     L.grass.push(worldUV(box(BLOCK - 8, 0.06, BLOCK - 8, cx, 0.17, cz, 0xffffff), 8));
     L.walk.push(worldUV(box(BLOCK - 8, 0.07, 3, cx, 0.175, cz, 0xe8dcc4), 4));
     L.walk.push(worldUV(box(3, 0.07, BLOCK - 8, cx, 0.175, cz, 0xe8dcc4), 4));
-    const pond = i === 3 && j === 3;
+    const pond = i === 3 + OFF && j === 3 + OFF;
     if (pond) {
       const rim = new THREE.CylinderGeometry(9.6, 9.6, 0.25, 36); rim.translate(cx + 13, 0.2, cz + 13);
       L.plain.push(colorize(rim, 0x9a958c));

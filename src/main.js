@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Input } from './input.js';
 import { AudioSys } from './audio.js';
 import { Sky } from './sky.js';
-import { City, districtAt } from './city.js';
+import { City, MID, districtAt } from './city.js';
 import { FX } from './fx.js';
 import { VehicleManager } from './traffic.js';
 import { PedManager } from './peds.js';
@@ -81,7 +81,7 @@ class Game {
     this.headlight.target.position.set(0, 0, 25);
     this.scene.add(this.headlight, this.headlight.target);
 
-    const start = this.city.sidewalkMid(4, 4, 'n');
+    const start = this.city.sidewalkMid(MID, MID, 'n');
     this.player.placeAt(start.x, start.z, Math.PI);
     this.camRig.yaw = Math.PI;
     this.load();

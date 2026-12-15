@@ -19,7 +19,7 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
 - `main.js`: `Game`. `init()` builds the world in stages behind the title screen's progress bar (`game.ready` resolves
   when Play is enabled) and `warmShaders()` precompiles every material for both sun-shadow states. Renderer + EffectComposer (RenderPass → `LookPass`), quality levels
   (`applyQuality`, Auto steps down when frames > 22 ms), UI wiring, explosions, death/respawn, save (`localStorage rtw-save-v1`), main loop.
-- `city.js`: procedural 8×8 block city (merged geometry per material), lamps, traffic lights, map canvas. Exports grid constants.
+- `city.js`: procedural 12×12 block city (`BLOCKS`; hand-placed blocks are laid out for 8×8 and shifted by `OFF` to stay around the centre node `MID`) (merged geometry per material), lamps, traffic lights, map canvas. Exports grid constants.
 - `textures.js`: all procedural canvas textures. Surfaces are painted as albedo + height (→ normal map) + ORM
   (R = AO, G = roughness, B = metal), so glass is glossy/mirror and walls rough from one texture set.
 - `sky.js`: physically based atmosphere (Rayleigh + Mie + ozone) rendered into a 256×96 sky LUT every frame; a JS twin

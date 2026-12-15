@@ -1,4 +1,4 @@
-import { WORLD_LIMIT } from './city.js';
+import { HALF, WORLD_LIMIT } from './city.js';
 import { WEAPONS } from './weapons.js';
 import { PoliceAI } from './traffic.js';
 
@@ -168,8 +168,10 @@ export class HUD {
     ctx.restore();
     ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.font = 'italic 16px Georgia';
     ctx.textAlign = 'center';
-    for (const [name, x, z] of [['Ironside', -170, -170], ['Kessler Heights', 170, -170], ['Saltmarsh', -170, 170], ['Palm Row', 170, 170], ['Midtown', 0, 0], ['Docks', 316, 200]]) {
+    const q = HALF * 0.575; // the middle of each quarter
+    for (const [name, x, z] of [['Ironside', -q, -q], ['Kessler Heights', q, -q], ['Saltmarsh', -q, q], ['Palm Row', q, q], ['Midtown', 0, 0], ['Docks', WORLD_LIMIT - 2, 200]]) {
       const [sx, sy] = toS(x, z);
+      ctx.textAlign = name === 'Docks' ? 'right' : 'center'; // the docks strip is too narrow to centre on
       ctx.fillText(name, sx, sy);
     }
   }

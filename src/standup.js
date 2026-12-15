@@ -9,7 +9,7 @@
 // when QUORUM of the room has voted.
 // Each player reports their own travel time; everyone sorts the roll call by those times.
 import * as THREE from 'three';
-import { BLOCKS, ROAD, districtAt } from './city.js';
+import { BLOCKS, MID, ROAD, districtAt } from './city.js';
 
 const RADIUS = 10;        // how close counts as "at the stand-up" (m)
 const MIN_DIST = 330;     // a new spot is at least this far from where the round starts (m)
@@ -65,8 +65,8 @@ export class Standup {
     }
     this.spots.push({ ...c.landmarks.docks.target });
     for (const s of this.spots) s.name = districtAt(s.x, s.z);
-    this.origin = c.sidewalkMid(4, 4, 'n'); // where players join
-    this.grid = c.nodePos(4, 4);            // the crossroads the first race starts from
+    this.origin = c.sidewalkMid(MID, MID, 'n'); // where players join
+    this.grid = c.nodePos(MID, MID);            // the crossroads the first race starts from
 
     // same material type as the mission beam, so it shares that (already compiled) shader
     const geo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true);
