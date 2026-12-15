@@ -694,6 +694,7 @@ export class Vehicle {
     const offs = [t.len / 2 - r, 0, -(t.len / 2 - r)];
     for (const o of offs) {
       const ox = this.x + fx * o, oz = this.z + fz * o;
+      g.city.props.collide(this, ox, oz, r, g); // knock over street furniture hit hard enough
       const p = { x: ox, z: oz };
       const hit = g.colliders.resolveCircle(p, r);
       if (!hit) continue;

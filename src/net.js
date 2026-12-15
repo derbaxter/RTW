@@ -166,6 +166,7 @@ export class Net {
     this.aShot = mk('shot', this.onShot);
     this.aHit = mk('hit', this.onHit);
     this.aBoom = mk('boom', this.onBoom);
+    this.aProp = mk('prop', this.onProp);
     this.aDown = mk('down', this.onDown);
     this.aClk = mk('clk', this.onClock);
     const su = this.g.standup;
@@ -352,6 +353,11 @@ export class Net {
     if (!this.room || !v.netId) return;
     this.tx(this.aBoom, { n: v.netId, p: [r2(v.x), r2(v.y + 0.8), r2(v.z)] });
   }
+  // a lamp post, signal or bin the local player knocked over (props are numbered the same on every client)
+  sendProp(p, vx, vz, imp) {
+    if (!this.room) return;
+    this.tx(this.aProp, { i: p.id, v: [r2(vx), r2(vz)], m: r2(imp) });
+  }
   sendDown(kind) {
     if (!this.room) return;
     const by = this.g.time - this.lastHitT < 6 ? this.lastHitBy : null;
@@ -445,6 +451,12 @@ export class Net {
     const v = d.n && g.vehicles.list.find((x) => x.netId === d.n);
     if (v) { if (!v.dead) v.explode(g, true); return; }
     if (Array.isArray(d.p)) g.explode(d.p[0], d.p[1], d.p[2], null, false);
+  }
+
+  onProp(d) {
+    const props = this.g.city.props, p = props.list[d.i | 0];
+    if (!p || !Array.isArray(d.v)) return;
+    props.knock(p, +d.v[0] || 0, +d.v[1] || 0, Math.min(40, +d.m || 0), this.g);
   }
 
   onDown(d, id) {

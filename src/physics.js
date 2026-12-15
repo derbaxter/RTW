@@ -1,4 +1,5 @@
 // Static collision world (axis-aligned boxes on the XZ plane with a height) + ray helpers.
+// A box with `off` set (a knocked-over prop) is ignored.
 
 export class Colliders {
   constructor(cell = 16) {
@@ -48,6 +49,7 @@ export class Colliders {
     const boxes = this.query(p.x - r, p.z - r, p.x + r, p.z + r);
     let hit = null;
     for (const b of boxes) {
+      if (b.off) continue;
       const cx = p.x < b.minX ? b.minX : p.x > b.maxX ? b.maxX : p.x;
       const cz = p.z < b.minZ ? b.minZ : p.z > b.maxZ ? b.maxZ : p.z;
       const dx = p.x - cx, dz = p.z - cz;
@@ -76,6 +78,7 @@ export class Colliders {
     const boxes = this.query(Math.min(ox, ex), Math.min(oz, ez), Math.max(ox, ex), Math.max(oz, ez));
     let best = Infinity;
     for (const b of boxes) {
+      if (b.off) continue;
       const t = rayBox(ox, oy, oz, dx, dy, dz, b.minX, 0, b.minZ, b.maxX, b.h, b.maxZ);
       if (t < best) best = t;
     }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32, clamp } from './util.js';
 import { Colliders } from './physics.js';
+import { Breakables } from './props.js';
 import {
   asphaltTexture, sidewalkTexture, grassTexture, concreteTexture, facadeTextures,
   storefrontTextures, radialTexture, waterNormalTexture,
@@ -160,10 +161,12 @@ export class City {
   constructor(scene) {
     this.scene = scene;
     this.colliders = new Colliders(16);
+    this.props = new Breakables(this.colliders);
     this.rng = mulberry32(20261211);
     this.blocks = [];
     this.mapRects = [];
     this.lamps = [];
+    this.benches = [];
     this.curbSpots = [];
     this.lotSpots = [];
     this.landmarks = {};
@@ -325,12 +328,14 @@ export class City {
     mesh(L.lot, new THREE.MeshStandardMaterial({
       vertexColors: true, map: lotTex.map, normalMap: lotTex.normal, roughnessMap: lotTex.orm, aoMap: lotTex.orm, roughness: 1,
     }), false);
-    mesh(L.plain, new THREE.MeshStandardMaterial({ vertexColors: true, normalMap: conc.normal, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.85 }));
+    this.plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, normalMap: conc.normal, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.85 });
+    mesh(L.plain, this.plainMat);
 
     this.buildTrees();
     this.buildLamps();
     this.buildMarkings();
     this.buildTrafficLights();
+    this.buildBenches();
     this.buildCurbSpots();
   }
 
@@ -487,10 +492,7 @@ export class City {
     }
     // benches along paths
     for (const [bx, bz, rot] of [[cx - 10, cz + 2.4, 0], [cx + 10, cz - 2.4, 0], [cx + 2.4, cz - 10, 1], [cx - 2.4, cz + 10, 1]]) {
-      const w = rot ? 0.5 : 1.8, d = rot ? 1.8 : 0.5;
-      L.plain.push(box(w, 0.08, d, bx, 0.62, bz, 0x6b4a2e));
-      L.plain.push(box(rot ? 0.08 : 1.8, 0.45, rot ? 1.8 : 0.08, bx + (rot ? 0.24 : 0), 0.9, bz + (rot ? 0 : 0.24), 0x6b4a2e));
-      L.plain.push(box(rot ? 0.4 : 0.08, 0.45, rot ? 0.08 : 0.4, bx, 0.4, bz, 0x2a2a2a));
+      this.benches.push({ x: bx, z: bz, yaw: rot ? Math.PI / 2 : 0 });
     }
     const n = Math.floor(R(14, 22));
     for (let k = 0; k < n; k++) {
@@ -625,14 +627,43 @@ export class City {
       for (const im of [pole, base, arm, head, bulb]) im.setMatrixAt(k, m.matrix);
       m.position.set(l.x + l.nx * 1.2, 0.165, l.z + l.nz * 1.2); m.rotation.set(0, 0, 0); m.updateMatrix();
       pool.setMatrixAt(k, m.matrix);
+      const col = this.colliders.add({ minX: l.x - 0.18, maxX: l.x + 0.18, minZ: l.z - 0.18, maxZ: l.z + 0.18, h: 5.5 });
+      this.props.add({
+        kind: 'pole', type: 'lamp', x: l.x, z: l.z, col, pivotY: 0.65, len: 5.6, r: 0.09, arm: Math.atan2(l.nx, l.nz),
+        move: [[pole, k], [arm, k], [head, k]], hide: [[bulb, k], [pool, k]],
+      });
       if (k % 3 === 0 && bi < bins.count) {
-        m.position.set(l.x - l.nz * 1.6, 0.15, l.z + l.nx * 1.6); m.updateMatrix();
+        const bx = l.x - l.nz * 1.6, bz = l.z + l.nx * 1.6;
+        m.position.set(bx, 0.15, bz); m.updateMatrix();
+        const col = this.colliders.add({ minX: bx - 0.26, maxX: bx + 0.26, minZ: bz - 0.26, maxZ: bz + 0.26, h: 1.05 });
+        this.props.add({ kind: 'tumble', type: 'bin', x: bx, z: bz, col, cy: 0.45, lieY: 0.28, yaw0: 0, rolls: true, rad: 0.3, move: [[bins, bi]], hide: [] });
         bins.setMatrixAt(bi++, m.matrix);
       }
-      this.colliders.add({ minX: l.x - 0.18, maxX: l.x + 0.18, minZ: l.z - 0.18, maxZ: l.z + 0.18, h: 5.5 });
     });
     bins.count = bi;
     pole.castShadow = head.castShadow = true;
+  }
+
+  // park benches: one InstancedMesh so they can be knocked over (props.js)
+  buildBenches() {
+    const wood = 0x6b4a2e, iron = 0x2a2a2a;
+    const geo = mergeGeometries([
+      box(1.8, 0.08, 0.5, 0, 0.47, 0, wood),            // seat
+      box(1.8, 0.45, 0.08, 0, 0.75, 0.24, wood),        // back
+      box(0.08, 0.45, 0.4, -0.7, 0.225, 0, iron),       // legs
+      box(0.08, 0.45, 0.4, 0.7, 0.225, 0, iron),
+    ]);
+    const im = new THREE.InstancedMesh(geo, this.plainMat, this.benches.length);
+    im.castShadow = im.receiveShadow = true;
+    const m = new THREE.Object3D();
+    this.benches.forEach((b, k) => {
+      m.position.set(b.x, 0.15, b.z); m.rotation.set(0, b.yaw, 0); m.updateMatrix();
+      im.setMatrixAt(k, m.matrix);
+      const hw = b.yaw ? 0.3 : 0.95, hd = b.yaw ? 0.95 : 0.3;
+      const col = this.colliders.add({ minX: b.x - hw, maxX: b.x + hw, minZ: b.z - hd, maxZ: b.z + hd, h: 1.05 });
+      this.props.add({ kind: 'tumble', type: 'bench', x: b.x, z: b.z, col, cy: 0.45, lieY: 0.28, yaw0: b.yaw, rolls: false, rad: 0.6, move: [[im, k]], hide: [] });
+    });
+    this.scene.add(im);
   }
 
   buildMarkings() {
@@ -679,7 +710,7 @@ export class City {
   }
 
   buildTrafficLights() {
-    const poles = [], heads = { ns: [], ew: [] };
+    const poles = [], heads = { ns: [], ew: [] }, signals = [];
     for (let i = 0; i <= BLOCKS; i++) {
       for (let j = 0; j <= BLOCKS; j++) {
         const n = this.nodePos(i, j);
@@ -690,9 +721,11 @@ export class City {
           const o = ROAD / 2 + 0.9;
           const x = n.x - d.x * o + r.x * o, z = n.z - d.z * o + r.z * o;
           const rot = Math.atan2(-d.x, -d.z);
+          const axis = d.x !== 0 ? 'ew' : 'ns';
           poles.push([x, z, rot]);
-          heads[d.x !== 0 ? 'ew' : 'ns'].push([x, z, rot]);
-          this.colliders.add({ minX: x - 0.15, maxX: x + 0.15, minZ: z - 0.15, maxZ: z + 0.15, h: 5 });
+          heads[axis].push([x, z, rot]);
+          const col = this.colliders.add({ minX: x - 0.15, maxX: x + 0.15, minZ: z - 0.15, maxZ: z + 0.15, h: 5 });
+          signals.push(this.props.add({ kind: 'pole', type: 'signal', x, z, col, pivotY: 0.45, len: 4.9, r: 0.18, axis, hi: heads[axis].length - 1, move: [], hide: [] }));
         }
       }
     }
@@ -707,9 +740,10 @@ export class City {
       this.scene.add(im);
       return im;
     };
-    inst(poleGeo, dark, poles).castShadow = true;
-    inst(headGeo, dark, poles).castShadow = true;
-    for (const oy of [0.33, 0, -0.33]) inst(visorGeo, dark, poles, oy + 0.1);
+    const parts = [inst(poleGeo, dark, poles), inst(headGeo, dark, poles)];
+    for (const im of parts) im.castShadow = true;
+    for (const oy of [0.33, 0, -0.33]) parts.push(inst(visorGeo, dark, poles, oy + 0.1));
+    signals.forEach((p, k) => { for (const im of parts) p.move.push([im, k]); });
     const bulbGeo = new THREE.CircleGeometry(0.11, 14); bulbGeo.translate(0, 4.55, 0.145);
     this.signalMats = {};
     for (const axis of ['ns', 'ew']) {
@@ -717,7 +751,8 @@ export class City {
       [['r', 0xff2a2a, 0.33], ['y', 0xffb31a, 0], ['g', 0x2aff6a, -0.33]].forEach(([k, c, oy]) => {
         const mat = new THREE.MeshStandardMaterial({ color: 0x151515, emissive: c, emissiveIntensity: 0.05 });
         this.signalMats[axis][k] = mat;
-        inst(bulbGeo, mat, heads[axis], oy);
+        const im = inst(bulbGeo, mat, heads[axis], oy);
+        for (const p of signals) if (p.axis === axis) p.hide.push([im, p.hi]);
       });
     }
   }

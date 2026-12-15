@@ -72,6 +72,7 @@ class Game {
     this.pickups = new Pickups(this);
     this.missions = new Missions(this);
     this.net = new Net(this);
+    this.city.props.onKnock = (p, vx, vz, imp) => this.net.sendProp(p, vx, vz, imp);
     this.standup = new Standup(this);
 
     // The player's car headlight stays in the scene (dark while on foot) and is only moved between cars:
@@ -463,6 +464,7 @@ class Game {
     this.camRig.update(dt, this);
     this.sky.update(dt, this.player.getPos(), this.camera.position);
     this.city.update(dt, this.sky.night);
+    this.city.props.update(dt, this);
     this.headlight.intensity = this.player.vehicle ? this.sky.night * 60 : 0;
     this.updateAudio();
     this.hud.update(dt);

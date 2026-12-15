@@ -31,6 +31,9 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
   via `windowShape`, plus pillars. `extrude()`'s bevel grows a profile by `BEV`, so anything meant to show on a body surface must sit past it), arcade physics, `WheelPool` (all tyres/rims as 2 InstancedMeshes;
   a wheel's spin-group scale sizes it per type). Bikes (`t.bike`) show their rider: AI bikes carry a helmeted humanoid as the
   dummy, and a player's own model is re-parented onto the seat with `mount()` / `dismount()`; a hard crash throws the player off.
+- `props.js`: `Breakables` (`city.props`): lamp posts, traffic signals, bins and park benches a vehicle knocks over when impact speed × `t.mass`
+  beats the prop's strength. Falling only rewrites instance matrices in the city's InstancedMeshes (no new meshes or lights);
+  the collider gets `off` meanwhile. Put back after 45 s once nobody is within 120 m. The player's knocks go out as `prop` (by prop id).
 - `traffic.js`: traffic AI, police AI, `VehicleManager`. `peds.js`: pedestrians/cops/gangs + `PedManager`.
 - `humanoid.js`: people, sculpted from lofted cross-sections (`loft`, optionally superelliptic) that overlap at the joints. The head is
   one dense loft through `SKULL` rings, sculpted by `faceDz` (eye sockets, brow, cheekbones, chin); eyes, nose, lips and brows are
