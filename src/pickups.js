@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { rand } from './util.js';
-import { WEAPONS } from './weapons.js';
+import { weaponName } from './weapons.js';
+import { sw } from './safe.js';
 
 const DEFS = {
   health: { color: 0xff3344 },
@@ -99,14 +100,14 @@ export class Pickups {
       pl.health = 100; g.hud.toast('Health');
     } else if (p.type === 'armor') {
       if (pl.armor >= 100) return false;
-      pl.armor = 100; g.hud.toast('Body armor');
+      pl.armor = 100; g.hud.toast(sw('Padding', 'Body armor'));
     } else if (p.type === 'cash') {
       pl.money += p.amount; g.hud.toast(`+$${p.amount}`, 1.2); g.audio.cash();
       return true;
     } else if (def.weapon) {
       const amt = p.amount || def.ammo;
       pl.giveWeapon(def.weapon, amt);
-      g.hud.toast(`${WEAPONS[def.weapon].name} +${amt}`);
+      g.hud.toast(`${weaponName(def.weapon)} +${amt}`);
     }
     g.audio.pickup();
     return true;

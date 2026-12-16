@@ -1,11 +1,13 @@
 import { rayCyl, rayVehicle } from './physics.js';
+import { isSafe } from './safe.js';
 
 export const WEAPONS = {
-  fist:    { name: 'Fists', melee: true, dmg: 14, rate: 0.42 },
-  pistol:  { name: 'Pistol', dmg: 34, rate: 0.26, spread: 0.008, pellets: 1, auto: false, range: 160 },
-  smg:     { name: 'SMG', dmg: 17, rate: 0.075, spread: 0.03, pellets: 1, auto: true, range: 120 },
-  shotgun: { name: 'Shotgun', dmg: 16, rate: 0.85, spread: 0.07, pellets: 9, auto: false, range: 50 },
+  fist:    { name: 'Fists', safeName: 'Shove', melee: true, dmg: 14, rate: 0.42 },
+  pistol:  { name: 'Pistol', safeName: 'Foam Blaster', dmg: 34, rate: 0.26, spread: 0.008, pellets: 1, auto: false, range: 160 },
+  smg:     { name: 'SMG', safeName: 'Foam Repeater', dmg: 17, rate: 0.075, spread: 0.03, pellets: 1, auto: true, range: 120 },
+  shotgun: { name: 'Shotgun', safeName: 'Confetti Cannon', dmg: 16, rate: 0.85, spread: 0.07, pellets: 9, auto: false, range: 50 },
 };
+export const weaponName = (key) => (isSafe() ? WEAPONS[key].safeName : WEAPONS[key].name);
 export const WEAPON_ORDER = ['fist', 'pistol', 'smg', 'shotgun'];
 
 // replay: a remote player's shot re-simulated locally; it only touches the local ambient world.

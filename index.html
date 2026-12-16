@@ -38,22 +38,22 @@
   <div id="start" class="loading">
     <div class="start-inner">
       <div class="logo">RUN<span>THIS</span>WORLD</div>
-      <div class="tag">Port Calder belongs to whoever takes it.</div>
+      <div class="tag" data-safe="Port Calder is yours to run.">Port Calder belongs to whoever takes it.</div>
       <div class="controls">
         <div><b>WASD</b> move / drive</div>
         <div><b>Mouse</b> look</div>
         <div><b>Shift</b> sprint</div>
         <div><b>Space</b> jump / handbrake</div>
-        <div><b>F</b> enter / exit / steal car</div>
-        <div><b>LMB</b> shoot / punch</div>
+        <div data-safe="&lt;b&gt;F&lt;/b&gt; enter / exit / borrow car"><b>F</b> enter / exit / steal car</div>
+        <div data-safe="&lt;b&gt;LMB&lt;/b&gt; blast / shove"><b>LMB</b> shoot / punch</div>
         <div><b>RMB</b> aim</div>
-        <div><b>1-4 / wheel</b> weapons</div>
+        <div data-safe="&lt;b&gt;1-4 / wheel&lt;/b&gt; blasters"><b>1-4 / wheel</b> weapons</div>
         <div><b>H</b> horn</div>
         <div><b>R</b> radio station</div>
         <div><b>M / Esc</b> map &amp; pause</div>
       </div>
-      <div class="padhint"><b>Controller</b> left stick move · right stick look · RT shoot / gas · LT aim / brake · A jump / handbrake ·
-        B sprint / horn · Y enter car · LB / RB weapon · D-pad radio · Start map</div>
+      <div class="padhint"><b>Controller</b> left stick move · right stick look · RT <span data-safe="blast">shoot</span> / gas · LT aim / brake · A jump / handbrake ·
+        B sprint / horn · Y enter car · LB / RB <span data-safe="blaster">weapon</span> · D-pad radio · Start map</div>
       <div class="hint">Solo: walk into a glowing marker to start a job.</div>
       <div id="loader"><div class="lbar"><i id="lfill"></i></div><div id="lstatus">Loading</div></div>
       <div class="playrow">
@@ -63,6 +63,7 @@
         <button id="play">Play solo</button>
         <button id="play-online">Play online</button>
       </div>
+      <div class="playrow"><button class="safebtn">Work-safe: On</button></div>
       <div class="hint small">Online: warm up until 3 in 4 of you are ready (N), then race your team to the daily stand-up; roll call is done when 3 in 4 of you make it, and it moves on when 3 in 4 are ready (N). Share the invite link from the pause screen. Up to 64 players a room.</div>
     </div>
   </div>
@@ -84,7 +85,7 @@
         <button id="copyinvite">Copy invite link</button>
         <div id="netplayers"></div>
       </div>
-      <div class="settings"><button id="gfx">Graphics: Auto</button></div>
+      <div class="settings"><button id="gfx">Graphics: Auto</button> <button class="safebtn">Work-safe: On</button></div>
       <p>Click or press Start to resume</p>
     </div>
   </div>

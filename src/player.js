@@ -181,7 +181,7 @@ export class Player {
     const g = this.g, cam = g.camRig;
     const eye = { x: this.x, y: this.y + 1.5, z: this.z };
     const cands = [];
-    for (const p of g.peds.list) if (p.state !== 'dead') cands.push({ x: p.x, y: p.y + 1.2, z: p.z, pri: p.kind === 'civ' ? 1 : 0 });
+    for (const p of g.peds.list) if (p.state !== 'dead' && p.state !== 'out') cands.push({ x: p.x, y: p.y + 1.2, z: p.z, pri: p.kind === 'civ' ? 1 : 0 });
     if (g.net && g.net.online) for (const r of g.net.targets()) cands.push({ x: r.x, y: r.y + 1.2, z: r.z, pri: 0 });
     let best = null, bestScore = Infinity;
     for (const c of cands) {

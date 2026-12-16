@@ -12,7 +12,8 @@ import { Pickups } from './pickups.js';
 import { Missions } from './missions.js';
 import { CameraRig } from './camera.js';
 import { HUD } from './hud.js';
-import { setDead, prebuildShapes } from './humanoid.js';
+import { setDead, prebuildShapes, setToyGuns } from './humanoid.js';
+import { isSafe, setSafe, onSafeChange, applySafeText, sw } from './safe.js';
 import { Net, randomRoomCode } from './net.js';
 import { Standup } from './standup.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -93,6 +94,7 @@ class Game {
     this.downT = 0;
     this.zoneName = '';
     this.setupUI();
+    this.setupSafe();
 
     this.setupPost();
     this.setupQuality();
@@ -269,6 +271,26 @@ class Game {
     };
   }
 
+  // the work-safe switch, on the title and pause screens
+  setupSafe() {
+    const btns = document.querySelectorAll('.safebtn');
+    onSafeChange((on) => {
+      setToyGuns(on);
+      applySafeText();
+      for (const b of btns) { b.textContent = `Work-safe: ${on ? 'On' : 'Off'}`; b.classList.toggle('off', !on); }
+      const t = document.getElementById('downtext');
+      if (this.player.dead) t.textContent = this.downTitle(this.player.downKind);
+    });
+    for (const b of btns) {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setSafe(!isSafe());
+        if (this.started) this.hud.toast(isSafe() ? 'Work-safe mode on' : 'Work-safe mode off');
+      });
+    }
+  }
+  downTitle(kind) { return kind === 'dead' ? sw('TAPPED OUT', 'FLATLINED') : sw('CAUGHT', 'LOCKED UP'); }
+
   pause() {
     if (!this.started) return;
     this.paused = true;
@@ -371,10 +393,10 @@ class Game {
     pl.aiming = false;
     this.downT = 0;
     if (kind === 'dead') setDead(pl.model, true);
-    this.missions.failIfActive(kind === 'dead' ? 'You got flatlined.' : 'You got locked up.');
+    this.missions.failIfActive(kind === 'dead' ? sw('You tapped out.', 'You got flatlined.') : sw('You got caught.', 'You got locked up.'));
     this.net.sendDown(kind);
     const t = document.getElementById('downtext');
-    t.textContent = kind === 'dead' ? 'FLATLINED' : 'LOCKED UP';
+    t.textContent = this.downTitle(kind);
     t.className = kind === 'dead' ? '' : 'busted';
     document.getElementById('down').classList.remove('hidden');
     this.canvas.classList.add('down');
@@ -393,7 +415,7 @@ class Game {
     for (const p of this.peds.list) if (p.kind === 'cop' && p.state === 'combat') { p.state = 'walk'; p.initNav(); }
     document.getElementById('down').classList.add('hidden');
     this.canvas.classList.remove('down');
-    this.hud.big(kind === 'dead' ? 'Port Calder General' : 'Released on bail', fee ? `-$${fee}` : '', 3, '#ffffff');
+    this.hud.big(kind === 'dead' ? 'Port Calder General' : sw('Let off with a warning', 'Released on bail'), fee ? `-$${fee}` : '', 3, '#ffffff');
     this.save();
   }
 
@@ -474,7 +496,7 @@ class Game {
       this.downT += dt;
       if (this.downT > 4.5) this.respawn();
     }
-    if (!pl.dead && pl.arrestT > 0.3) this.hud.prompt('Getting arrested! Move!');
+    if (!pl.dead && pl.arrestT > 0.3) this.hud.prompt(sw('Getting caught! Move!', 'Getting arrested! Move!'));
     else if (!pl.dead && !pl.vehicle && this.nearCar()) this.hud.prompt(`${this.btn('Y', '△', 'F')} — get in`);
     else this.hud.prompt('');
 

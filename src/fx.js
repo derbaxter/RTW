@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { rand } from './util.js';
+import { rand, pick } from './util.js';
+import { isSafe } from './safe.js';
+
+const CONFETTI = [0xff4f8b, 0xffd23a, 0x3fd2ff, 0x7dff6a, 0xb47dff, 0xff8a3a];
 
 function softTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -71,7 +74,12 @@ export class FX {
   dust(x, y, z) {
     for (let i = 0; i < 3; i++) this.emit(x, y, z, { vx: rand(-0.6, 0.6), vy: rand(0.3, 1.2), vz: rand(-0.6, 0.6), life: 0.6, size: 0.3, size1: 0.9, color: 0x9a9080, alpha: 0.5 });
   }
+  // a hit on a person: a burst of confetti in work-safe mode
   blood(x, y, z, dx = 0, dz = 0) {
+    if (isSafe()) {
+      for (let i = 0; i < 9; i++) this.emit(x, y, z, { vx: dx * 1.5 + rand(-2, 2), vy: rand(1, 3.5), vz: dz * 1.5 + rand(-2, 2), life: rand(0.6, 1.1), size: 0.12, size1: 0.09, color: pick(CONFETTI), grav: 4, drag: 2.5 });
+      return;
+    }
     for (let i = 0; i < 7; i++) this.emit(x, y, z, { vx: dx * 2 + rand(-1.5, 1.5), vy: rand(0, 2.5), vz: dz * 2 + rand(-1.5, 1.5), life: rand(0.3, 0.6), size: 0.22, size1: 0.12, color: 0x8a0000, alpha: 0.9, grav: 9 });
   }
   smoke(x, y, z, dark) {
@@ -82,7 +90,16 @@ export class FX {
     if (Math.random() < 0.3) this.smoke(x, y + 0.8, z, true);
     this.flash(x, y + 1, z, 6);
   }
+  // knocked out in work-safe mode: little stars circling the head
+  dizzy(x, y, z, t) {
+    const a = t * 5 + rand(-0.2, 0.2);
+    this.emit(x + Math.cos(a) * 0.32, y, z + Math.sin(a) * 0.32, { vy: 0.15, life: 0.45, size: 0.1, size1: 0.04, color: 0xffe066, add: true });
+  }
   muzzle(x, y, z) {
+    if (isSafe()) { // a puff of air, no flash
+      this.emit(x, y, z, { vx: rand(-0.3, 0.3), vy: rand(0.2, 0.6), vz: rand(-0.3, 0.3), life: 0.25, size: 0.12, size1: 0.35, color: 0xffffff, alpha: 0.5 });
+      return;
+    }
     this.emit(x, y, z, { life: 0.05, size: 0.55, size1: 0.3, color: 0xffd27a, add: true });
     this.flash(x, y, z, 5);
   }
@@ -99,6 +116,7 @@ export class FX {
     p.setXYZ(0, ax, ay, az); p.setXYZ(1, bx, by, bz); p.needsUpdate = true;
     t.life = 0.06;
     t.line.material.opacity = 0.9;
+    t.line.material.color.setHex(isSafe() ? 0xff8a3a : 0xffe9a0); // foam darts are orange
   }
 
   update(dt) {

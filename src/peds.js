@@ -1,4 +1,5 @@
 import { createHumanoid, animateHumanoid, setDead, humanoidLOD } from './humanoid.js';
+import { isSafe } from './safe.js';
 import { BLOCKS, CELL, HALF } from './city.js';
 import { clamp, damp, dampAngle, rand, randInt, pick } from './util.js';
 import { fireWeapon } from './weapons.js';
@@ -86,7 +87,7 @@ export class Ped {
   }
 
   flee(fromX, fromZ, t = rand(6, 10)) {
-    if (this.state === 'dead' || this.state === 'combat') return;
+    if (this.state === 'dead' || this.state === 'combat' || this.state === 'out') return;
     if (this.state !== 'flee') this.fleeBias = rand(-0.6, 0.6);
     this.state = 'flee';
     this.threat = { x: fromX, z: fromZ };
@@ -96,6 +97,7 @@ export class Ped {
   takeDamage(dmg, byPlayer, dx = 0, dz = 0) {
     if (this.state === 'dead') return;
     const g = this.g;
+    if (this.state === 'out') { g.fx.blood(this.x, this.y + 1.2, this.z, dx, dz); return; } // already out of the game
     this.health -= dmg;
     g.fx.blood(this.x, this.y + 1.2, this.z, dx, dz);
     if (this.health <= 0) { this.die(byPlayer); return; }
@@ -132,6 +134,18 @@ export class Ped {
     if (byPlayer) g.crime(this.kind === 'cop' ? 'copKill' : 'murder', this.x, this.z);
   }
 
+  tapOut() {
+    this.state = 'out';
+    this.hostile = false;
+    this.armed = false;
+    this.health = 100;
+    this.outT = 0;
+    this.knockT = 0;
+    setDead(this.model, false);
+    this.model.userData.body.rotation.y = 0;
+    this.model.userData.gun.visible = false;
+  }
+
   update(dt) {
     const g = this.g;
     if (this.air > 0) {
@@ -146,7 +160,16 @@ export class Ped {
       this.model.position.set(this.x, this.y, this.z);
       if (Math.hypot(this.kvx, this.kvz) < 0.3 && this.y <= gy + 0.01) this.air = 0;
     }
-    if (this.state === 'dead') { this.deadT += dt; return; }
+    if (this.state === 'dead') {
+      this.deadT += dt;
+      // work-safe: nobody dies. After a few seconds seeing stars they get up and wander off, out of the game
+      if (isSafe() && this.air <= 0) {
+        const cam = g.camera.position;
+        if (Math.random() < dt * 14 && Math.hypot(cam.x - this.x, cam.z - this.z) < 60) g.fx.dizzy(this.x, this.y + 0.45, this.z, this.deadT);
+        if (this.deadT > 5) this.tapOut();
+      }
+      return;
+    }
     if (this.knockT > 0) {
       this.knockT -= dt;
       if (this.knockT <= 0) {
@@ -186,6 +209,14 @@ export class Ped {
       }
       case 'combat':
         return this.combat(dt, pl, P, dP);
+      case 'out': {
+        // a slow, slightly wobbly walk away from the player, still seeing stars for a moment
+        this.outT += dt;
+        const cam = g.camera.position;
+        if (this.outT < 3 && Math.random() < dt * 10 && Math.hypot(cam.x - this.x, cam.z - this.z) < 60) g.fx.dizzy(this.x, this.y + 2, this.z, this.outT);
+        const a = Math.atan2(this.x - P.x, this.z - P.z) + Math.sin(this.outT * 2.3) * 0.5;
+        return this.move(dt, this.x + Math.sin(a) * 5, this.z + Math.cos(a) * 5, this.outT < 3 ? 0.9 : this.speed);
+      }
     }
   }
 
@@ -292,7 +323,7 @@ export class PedManager {
 
   gunshot(x, z, r, byPlayer, shooter) {
     for (const p of this.list) {
-      if (p === shooter || p.state === 'dead') continue;
+      if (p === shooter || p.state === 'dead' || p.state === 'out') continue;
       const d = Math.hypot(p.x - x, p.z - z);
       if (d > r) continue;
       if (p.kind === 'civ') p.flee(x, z);

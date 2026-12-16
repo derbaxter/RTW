@@ -1,19 +1,23 @@
 import * as THREE from 'three';
 import { pick, rand, randInt } from './util.js';
+import { sw } from './safe.js';
+import { weaponName } from './weapons.js';
 
 // ------------------------------------------------------------------ story
+// safeTitle / safeIntro / safeOutro and sw(...) step texts are the work-safe wording (see safe.js); the jobs are the same.
 const STORY = {
   dex: [
     {
       title: 'Test Drive', reward: 600,
       intro: "Dex: There's a Strix GT parked across town and nobody's watching it. Bring it to the garage in one piece.",
+      safeIntro: "Dex: A customer left their Strix GT across town for a service. Bring it to the garage in one piece.",
       setup(m, g, M) {
         const P = g.player.getPos();
         const s = g.city.randomCurb(P.x, P.z, 120, 220);
         const car = M.spawnCar(m, 'sports', s, 0xd11f2f);
         m.check = () => (car.dead ? 'The Strix GT was destroyed.' : null);
         return [
-          { type: 'enter', vehicle: car, text: 'Steal the <b>Strix GT</b>.' },
+          { type: 'enter', vehicle: car, text: sw('Pick up the <b>Strix GT</b>.', 'Steal the <b>Strix GT</b>.') },
           { type: 'goto', pos: g.city.landmarks.garage.door, radius: 6, vehicle: car, text: 'Drive the Strix GT to <b>Dex Auto</b>.' },
         ];
       },
@@ -35,6 +39,7 @@ const STORY = {
     {
       title: 'Street Circuit', reward: 1500,
       intro: "Dex: I've got money on you. Take the Brawler out front and hit every checkpoint before the clock runs out.",
+      safeIntro: "Dex: I told the whole shop you're the fastest driver in town. Take the Brawler out front and hit every checkpoint before the clock runs out.",
       setup(m, g, M) {
         const door = g.city.landmarks.garage.door;
         const car = M.spawnCar(m, 'muscle', { x: door.x + 6, z: door.z, heading: -Math.PI / 2 }, 0x111111);
@@ -51,13 +56,15 @@ const STORY = {
     {
       title: 'Loose Lips', reward: 900,
       intro: "Rose: Somebody's been talking to the cops. Orange jacket, walks the same blocks every day. Make it stop.",
+      safeTitle: 'Surprise Party',
+      safeIntro: "Rose: Somebody keeps spoiling my surprise parties. Orange jacket, walks the same blocks every day. Tag them with foam so they get the message.",
       setup(m, g, M) {
         const P = g.player.getPos();
         const s = M.sidewalk(g, P, 120, 220);
         const t = M.spawnPed(m, s.x, s.z, 'civ', { shirt: 0xff7a00, sleeves: 0xff7a00 });
         t.health = 70;
         return [
-          { type: 'kill', targets: [t], text: 'Take out the <b>informant</b>.' },
+          { type: 'kill', targets: [t], text: sw('Tag the <b>party spoiler</b>.', 'Take out the <b>informant</b>.') },
           { type: 'lose', text: 'Lose the <b>cops</b>.' },
         ];
       },
@@ -65,9 +72,10 @@ const STORY = {
     {
       title: 'Turf Talk', reward: 1200,
       intro: "Rose: The Vipers moved into the park in Midtown. Here's an SMG. Go say hello.",
+      safeIntro: "Rose: The Vipers took over our picnic spot in the Midtown park. Here's a foam repeater. Go win it back.",
       setup(m, g, M) {
         g.player.giveWeapon('smg', 150);
-        g.hud.toast('SMG +150');
+        g.hud.toast(`${weaponName('smg')} +150`);
         const park = g.city.blocks[3][3];
         const ts = [];
         for (let k = 0; k < 5; k++) {
@@ -84,6 +92,7 @@ const STORY = {
     {
       title: 'Heat Check', reward: 1500,
       intro: "Rose: I need every cop in Port Calder looking the other way. Make noise until you hit three stars, then disappear.",
+      safeIntro: "Rose: I need every cop in Port Calder busy while we set up the street fair. Make a scene until you hit three stars, then disappear.",
       setup() {
         return [
           { type: 'wanted', level: 3, text: 'Get a <b>3-star</b> wanted level.' },
@@ -96,16 +105,17 @@ const STORY = {
     {
       title: 'Armored Problem', reward: 2500,
       intro: "Kade: A Strongbox van is moving cash through the city right now. Take this shotgun. Burn it down.",
+      safeIntro: "Kade: The Strongbox van just won ugliest paint job in the city and its owners want it scrapped. Take this confetti cannon and wreck it.",
       setup(m, g, M) {
         g.player.giveWeapon('shotgun', 40);
-        g.hud.toast('Shotgun +40');
+        g.hud.toast(`${weaponName('shotgun')} +40`);
         const P = g.player.getPos();
         const s = g.vehicles.randomRoadSpot(P.x, P.z, 140, 260, false) || g.vehicles.randomRoadSpot(P.x, P.z, 60, 300, false);
         const v = g.vehicles.spawnTraffic(s, 'armored');
         v.keep = true; v.ai.cruise = 15;
         m.cars.push(v);
         return [
-          { type: 'destroy', vehicles: [v], text: 'Destroy the <b>armored van</b>.' },
+          { type: 'destroy', vehicles: [v], text: sw('Wreck the <b>armored van</b>.', 'Destroy the <b>armored van</b>.') },
           { type: 'lose', text: 'Lose the <b>cops</b>.' },
         ];
       },
@@ -113,13 +123,14 @@ const STORY = {
     {
       title: 'Run This World', reward: 5000,
       intro: "Kade: Last job. Steal a police cruiser and bring it to the docks. Every cop in the city will want it back.",
+      safeIntro: "Kade: Last job. Borrow a police cruiser for the harbour parade and get it to the docks. Every cop in the city will want it back first.",
       setup(m, g, M) {
         const P = g.player.getPos();
         const s = g.city.randomCurb(P.x, P.z, 70, 150);
         const car = M.spawnCar(m, 'police', s);
         m.check = () => (car.dead ? 'The cruiser was destroyed.' : null);
         return [
-          { type: 'enter', vehicle: car, text: 'Steal the <b>police cruiser</b>.' },
+          { type: 'enter', vehicle: car, text: sw('Borrow the <b>police cruiser</b>.', 'Steal the <b>police cruiser</b>.') },
           { type: 'goto', pos: g.city.landmarks.docks.target, radius: 8, vehicle: car, time: 150, onEnter: () => g.wanted.raise(3, 7), text: 'Get the cruiser to <b>the docks</b>.' },
         ];
       },
@@ -158,12 +169,13 @@ function oddJob(g, M) {
   }
   return {
     title: 'Odd Job: Debt Collector', reward: randInt(350, 600), intro: "Someone owes money and isn't paying. Settle it.",
+    safeTitle: 'Odd Job: Tag', safeIntro: "Someone's been ducking the office foam fight. Find them and tag them.",
     setup(m) {
       const s = M.sidewalk(g, P, 100, 200);
       const t = M.spawnPed(m, s.x, s.z, 'gang', { shirt: 0xff7a00, sleeves: 0x222222 });
       t.state = 'walk'; t.hostile = false;
       return [
-        { type: 'kill', targets: [t], text: 'Find and take out the <b>mark</b>.' },
+        { type: 'kill', targets: [t], text: sw('Find and tag the <b>mark</b>.', 'Find and take out the <b>mark</b>.') },
         { type: 'lose', text: 'Lose the <b>cops</b>.' },
       ];
     },
@@ -273,7 +285,7 @@ export class Missions {
     const m = { def, contact: ct, story: !!story, idx: 0, steps: [], cars: [], peds: [], timer: null, check: null };
     m.steps = def.setup(m, g, this);
     this.active = m;
-    g.hud.big(def.title, `${def.intro}`, 6);
+    g.hud.big(sw(def.safeTitle || def.title, def.title), sw(def.safeIntro || def.intro, def.intro), 6);
     g.audio.checkpoint();
     this.enterStep();
   }
@@ -414,7 +426,7 @@ export class Missions {
         break;
       }
       case 'kill': {
-        const alive = s.targets.filter((p) => p.state !== 'dead' && !p.removed);
+        const alive = s.targets.filter((p) => p.state !== 'dead' && p.state !== 'out' && !p.removed);
         for (const p of alive) {
           arrowTargets.push({ x: p.x, y: p.y + 2.6, z: p.z });
           this.markerData.push({ x: p.x, z: p.z, c: '#ff3b3b' });

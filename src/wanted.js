@@ -17,7 +17,7 @@ export class Wanted {
   copSees(x, z, r) {
     const g = this.g, col = g.colliders;
     for (const p of g.peds.list) {
-      if (p.kind !== 'cop' || p.state === 'dead') continue;
+      if (p.kind !== 'cop' || p.state === 'dead' || p.state === 'out') continue;
       const d = Math.hypot(p.x - x, p.z - z);
       if (d < r && col.lineOfSight(p.x, 1.6, p.z, x, 1.4, z)) return true;
     }

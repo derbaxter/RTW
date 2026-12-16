@@ -1,4 +1,5 @@
 // All sound is synthesised with WebAudio: no asset files.
+import { isSafe } from './safe.js';
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
 const STATIONS = [
@@ -102,6 +103,17 @@ export class AudioSys {
   shot(kind, dist) {
     const v = this.vol(dist);
     if (!this.ctx || v < 0.02) return;
+    if (isSafe()) { // foam darts go "thwip", the confetti cannon goes "fwump" with a little sparkle
+      if (kind === 'shotgun') {
+        this.noiseHit({ dur: 0.22, vol: v * 0.5, f: 700, type: 'bandpass', q: 0.9 });
+        this.tone({ f0: 180, f1: 90, dur: 0.18, vol: v * 0.35, type: 'triangle' });
+        this.tone({ f0: 1760, f1: 2400, dur: 0.12, vol: v * 0.08, type: 'triangle', when: 0.06 });
+      } else {
+        this.noiseHit({ dur: 0.05, vol: v * (kind === 'smg' ? 0.2 : 0.3), f: 1800, type: 'bandpass', q: 1.2 });
+        this.tone({ f0: 620, f1: 300, dur: 0.07, vol: v * (kind === 'smg' ? 0.12 : 0.18), type: 'triangle' });
+      }
+      return;
+    }
     if (kind === 'shotgun') { this.noiseHit({ dur: 0.45, vol: v * 1.2, f: 1400 }); this.tone({ f0: 110, f1: 35, dur: 0.3, vol: v * 0.9 }); }
     else if (kind === 'smg') { this.noiseHit({ dur: 0.09, vol: v * 0.7, f: 3200 }); this.tone({ f0: 160, f1: 60, dur: 0.07, vol: v * 0.4 }); }
     else { this.noiseHit({ dur: 0.2, vol: v * 0.9, f: 2600 }); this.tone({ f0: 140, f1: 45, dur: 0.15, vol: v * 0.6 }); }

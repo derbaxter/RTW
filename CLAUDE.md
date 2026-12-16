@@ -41,6 +41,10 @@ Live: https://derbaxter.github.io/RTW/ (GitHub Pages, deployed by `.github/workf
   roughness/metalness (skin, cloth, leather, eye...). Pieces are merged per joint and cached by look; `humanoidLOD`. ~13.2k tris per
   person: 34 people crowded close with shadows cost ~1 ms GPU on High (no measurable change from the 11k version, 2026-12-13). Shapes (cached by flags, `prebuildShapes()` at load)
   are separate from colours (per-look palette), so a new look only fills a colour buffer (~1.3 ms).
+- `safe.js`: Work-safe mode (`localStorage rtw-safe`, on by default, toggled on the title and pause screens, local only). `isSafe()` /
+  `sw(safe, orig)` pick wording; `data-safe` on HTML swaps static text. When on: foam blaster names (`weaponName`), confetti instead of
+  blood, toy-coloured guns (`setToyGuns` recolours the one shared gun geometry in place: no shader change), foam sounds, and a knocked-out
+  ped gets up after 5 s into state `'out'` (walks off, can't be targeted, counts as done for `kill` steps). Missions carry `safeTitle`/`safeIntro`.
 - `player.js`, `camera.js`, `input.js` (keyboard/mouse + Gamepad API mapping), `weapons.js` (hitscan), `wanted.js`, `missions.js`, `hud.js`, `fx.js`, `audio.js` (all WebAudio, no asset files).
 - `net.js`: multiplayer over one of two transports with the same room API: `relay.js` (WebSocket to `server/relay.mjs`,
   rooms of up to 64, reconnects keep the player's id via a per-tab key; a reload that comes back inside the server's 8 s grace is noticed by its new `hi.s` and greeted again, and a duplicated tab that loses its id (close 4000) takes a fresh key) or P2P (Trystero 0.27 / Nostr signalling + Metered

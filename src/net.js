@@ -11,6 +11,7 @@ import { Vehicle } from './vehicle.js';
 import { WEAPONS, hitscan } from './weapons.js';
 import { wrapAngle } from './util.js';
 import { toLocal } from './physics.js';
+import { sw } from './safe.js';
 
 const APP_ID = 'run-this-world-rtw-v1';
 
@@ -391,7 +392,7 @@ export class Net {
     const by = this.g.time - this.lastHitT < 6 ? this.lastHitBy : null;
     this.tx(this.aDown, { k: kind, by });
     const killer = by && this.remotes.get(by);
-    if (killer && kind === 'dead') this.feed(`${killer.name} flatlined you`);
+    if (killer && kind === 'dead') this.feed(sw(`${killer.name} tapped you out`, `${killer.name} flatlined you`));
   }
 
   // targets for the local player's hitscan
@@ -513,14 +514,14 @@ export class Net {
   onDown(d, id) {
     const r = this.remotes.get(id);
     if (!r) return;
-    if (d.k === 'busted') { this.feed(`${r.name} got locked up`); return; }
+    if (d.k === 'busted') { this.feed(sw(`${r.name} got caught`, `${r.name} got locked up`)); return; }
     if (d.by && d.by === this.selfId) {
-      this.feed(`You flatlined ${r.name}`);
+      this.feed(sw(`You tapped out ${r.name}`, `You flatlined ${r.name}`));
       this.g.player.money += 100;
       this.g.hud.toast('+$100');
       this.g.audio.cash();
-    } else if (d.by && this.remotes.has(d.by)) this.feed(`${this.remotes.get(d.by).name} flatlined ${r.name}`);
-    else this.feed(`${r.name} got flatlined`);
+    } else if (d.by && this.remotes.has(d.by)) this.feed(sw(`${this.remotes.get(d.by).name} tapped out ${r.name}`, `${this.remotes.get(d.by).name} flatlined ${r.name}`));
+    else this.feed(sw(`${r.name} tapped out`, `${r.name} got flatlined`));
   }
 
   onClock(d, id) {

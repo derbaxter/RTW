@@ -394,7 +394,27 @@ function gun() {
   return [
     [rbox(0.03, 0.17, 0.046, 0.007, 0, -0.41, 0.012), 0x1b1c1e, CELL.metal],
     [grip, 0x121212, CELL.rubber],
+    [rbox(0.034, 0.026, 0.05, 0.007, 0, -0.493, 0.012), 0x1b1c1e, CELL.metal], // muzzle: a toy's orange tip in work-safe mode
   ];
+}
+// Every person's gun shares one geometry (it has no palette slots), so recolouring it in place repaints them all:
+// in work-safe mode it is a plastic toy, blue with a white grip and an orange tip. No shader changes.
+const GUN_LOOK = {
+  real: [[0x1b1c1e, CELL.metal], [0x121212, CELL.rubber], [0x1b1c1e, CELL.metal]],
+  toy: [[0x2f7dff, CELL.leather], [0xf0f0f0, CELL.leather], [0xff7a1a, CELL.leather]],
+};
+export function setToyGuns(toy) {
+  const s = shapeOf('gun', gun), g = part('gun', gun);
+  const col = g.attributes.color.array, uv = g.attributes.uv;
+  (toy ? GUN_LOOK.toy : GUN_LOOK.real).forEach(([hex, cell], k) => {
+    const [start, n] = s.ranges[k], c = new THREE.Color(hex), u = (cell + 0.5) / 8;
+    for (let i = start; i < start + n; i++) {
+      col[i * 3] = c.r * s.ao[i]; col[i * 3 + 1] = c.g * s.ao[i]; col[i * 3 + 2] = c.b * s.ao[i];
+      uv.setX(i, u);
+    }
+  });
+  g.attributes.color.needsUpdate = true;
+  uv.needsUpdate = true;
 }
 
 // Sculpt every body shape a person can have (called behind the loading screen), so a pedestrian with an

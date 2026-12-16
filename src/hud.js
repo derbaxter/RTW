@@ -1,5 +1,5 @@
 import { HALF, WORLD_LIMIT } from './city.js';
-import { WEAPONS } from './weapons.js';
+import { WEAPONS, weaponName } from './weapons.js';
 import { PoliceAI } from './traffic.js';
 
 const $ = (id) => document.getElementById(id);
@@ -63,7 +63,7 @@ export class HUD {
     if (Math.abs(p.money - this.shownMoney) < 1) this.shownMoney = p.money;
     this.set('money', e.money, 'textContent', '$' + Math.round(this.shownMoney).toLocaleString('en-US'));
     const w = WEAPONS[p.weapon];
-    this.set('wname', e.wname, 'textContent', w.name);
+    this.set('wname', e.wname, 'textContent', weaponName(p.weapon));
     this.set('wammo', e.wammo, 'textContent', w.melee ? '' : String(p.ammo[p.weapon]));
     this.set('hp', e.hp.style, 'width', Math.max(0, p.health) + '%');
     this.set('ap', e.ap.style, 'width', p.armor + '%');
