@@ -131,6 +131,8 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #000; colo
 #rollcall h4 { font: 15px/18px Impact, sans-serif; letter-spacing: 1.5px; color: #7dff9a; font-weight: normal; margin-bottom: 6px;
   display: flex; justify-content: space-between; text-transform: uppercase; }
 #rollcall h4 small { font-size: 15px; color: #fff; }
+#rollcall h4 u { text-decoration: none; color: #fff; }
+#rollcall h4 u.low { color: #ff6b5a; }
 #rollcall div { display: flex; gap: 8px; height: 21px; line-height: 21px; overflow: hidden; }
 #rollcall.small { font-size: 13px; }
 #rollcall.small h4 { margin-bottom: 2px; }

@@ -8,6 +8,8 @@
 // left of it); during the race you get your car on the grid and go straight away; once the roll call is in you
 // stay where you are. Either way you're "late" for that round: you can race, arrive and vote, but the roll call
 // doesn't wait for you. Every client decides who is late from when it first saw them, so it needs no messages.
+// A race lasts LIMIT seconds from GO: then the roll call closes, and whoever hasn't made it is placed behind
+// the finishers by how far from the spot they were (each player reports their own distance, like their time).
 //
 // No authority is needed for the spot: it is derived from the room code and the round number, so
 // every client picks the same one. Votes are broadcast; the host (oldest player) starts the next round
@@ -20,6 +22,7 @@ const RADIUS = 10;        // how close counts as "at the stand-up" (m)
 const MIN_DIST = 330;     // a spot is at least this far from the starting grid (m)
 const COLOR = '#7dff9a';
 const COUNTDOWN = 5;       // s on the start line before the spot is revealed
+const LIMIT = 45;          // s from GO until the race ends; whoever isn't there is ranked by distance
 // starting grid: the four roads out of the crossroads, east first; on each, a car on both curbs every GRID_DT m
 const ARMS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const GRID_T0 = 12, GRID_DT = 6.5; // m from the crossroads to the first car / between cars (8 fit a block)
@@ -48,7 +51,11 @@ export class Standup {
     this.round = 0;
     this.spot = null;
     this.t = 0;              // my time in this round (s)
+    this.rt = 0;             // race clock: s since GO, kept in step with the host's
+    this.over = false;       // the race's LIMIT ran out
+    this.watching = false;   // joined once the roll call was in: not in this race
     this.arr = new Map();    // peerId | 'me' -> travel time this round
+    this.short = new Map();  // peerId | 'me' -> m from the spot when time ran out (didn't make it)
     this.votes = new Set();  // peerId | 'me': ready for the next stand-up
     this.complete = false;   // everyone in the room is at the spot
     this.announced = false;  // the roll call result was shown this round
@@ -104,12 +111,18 @@ export class Standup {
   // every round: everyone starts from the same line at the same moment, and the spot is revealed on GO.
   // count: countdown left (the host's, for a player who joins during it); 0 = the race is already on, and
   // voting = so is the vote for the next one: a player who just joined the room.
-  begin(r, count = COUNTDOWN, voting = false) {
+  // e: how long the race has been on (the host's clock), for a player who joins it
+  begin(r, count = COUNTDOWN, voting = false, e = 0) {
     if (r <= this.round) return;
     this.round = r;
     this.spot = this.spotFor(r);
     this.t = 0;
+    this.rt = count > 0 ? 0 : Math.max(0, e);
+    this.over = false;
+    this.watching = count <= 0 && voting;
+    this.beep = 6;
     this.arr.clear();
+    this.short.clear();
     this.votes.clear();
     this.complete = false;
     this.announced = false;
@@ -193,11 +206,13 @@ export class Standup {
     if (!this.round) return;
     const d = { r: this.round, v: this.complete ? 1 : 0 };
     if (this.count > 0) d.c = Math.round(this.count * 10) / 10;
+    else d.e = Math.round(this.rt * 10) / 10;
     n.tx(n.aRnd, d, target);
   }
   sendArrival(target) {
-    const n = this.g.net, t = this.arr.get('me');
+    const n = this.g.net, t = this.arr.get('me'), m = this.short.get('me');
     if (t != null) n.tx(n.aArr, { r: this.round, t: Math.round(t * 10) / 10 }, target);
+    else if (m != null) n.tx(n.aArr, { r: this.round, d: Math.round(m) }, target); // time ran out this far away
   }
   sendVote(target) {
     const n = this.g.net;
@@ -211,10 +226,12 @@ export class Standup {
     if (this.votes.has('me')) this.sendVote(id);
   }
   // a player reloaded the page: their new page has no arrival or vote, so stop counting the old ones
-  peerReset(id) { this.arr.delete(id); this.votes.delete(id); }
+  peerReset(id) { this.arr.delete(id); this.short.delete(id); this.votes.delete(id); }
   onRound(d) {
-    const r = d.r | 0, c = +d.c;
-    if (r > this.round) this.begin(r, c > 0 ? Math.min(c, COUNTDOWN) : 0, !!d.v);
+    const r = d.r | 0, c = +d.c, e = +d.e;
+    if (r > this.round) this.begin(r, c > 0 ? Math.min(c, COUNTDOWN) : 0, !!d.v, e > 0 ? e : 0);
+    // the race ends for everyone when the host's clock says so (ours only runs while this tab is drawn)
+    else if (r === this.round && this.count <= 0 && e > this.rt) this.rt = e;
   }
   // for a round we haven't heard of yet (we just joined): keep it until the host's round message comes
   later(fn, d, id) {
@@ -222,9 +239,11 @@ export class Standup {
     return false;
   }
   onArrive(d, id) {
-    const r = d.r | 0, t = +d.t;
-    if (!(t >= 0) || this.later(this.onArrive, d, id)) return;
+    const r = d.r | 0, t = +d.t, m = +d.d;
+    if (!(t >= 0 || m >= 0) || this.later(this.onArrive, d, id)) return;
     if (r !== this.round || this.arr.has(id)) return;
+    if (!(t >= 0)) { this.short.set(id, m); return; } // didn't make it in time
+    this.short.delete(id);
     this.arr.set(id, t);
     const rem = this.g.net.remotes.get(id);
     if (rem?.greeted) this.g.net.feed(`${rem.name} made it to stand-up (${ord(this.rank(t))}, ${clock(t)})`);
@@ -250,8 +269,18 @@ export class Standup {
       if (!r.greeted || r.stale) continue;
       out.push({ id: r.id, name: r.name, d: r.hasState ? dist(r.x, r.z) : null, css: r.css });
     }
-    for (const p of out) { p.t = this.arr.get(p.id); p.ready = this.votes.has(p.id); p.late = this.late.has(p.id); }
+    for (const p of out) {
+      p.t = this.arr.get(p.id); p.ready = this.votes.has(p.id); p.late = this.late.has(p.id);
+      if (p.t == null && this.short.has(p.id)) p.d = this.short.get(p.id); // where they were when time ran out
+    }
     return out;
+  }
+
+  // finishers by time, then everyone else by how far from the spot they are (or were, when time ran out)
+  standings(people) {
+    const here = people.filter((p) => p.t != null).sort((a, b) => a.t - b.t);
+    const away = people.filter((p) => p.t == null).sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
+    return { here, away };
   }
 
   // ---------------------------------------------------------------- loop (runs while paused too)
@@ -267,15 +296,32 @@ export class Standup {
     if (!this.round) { this.warmUp(dt); return; }
     if (this.count > 0) { this.countDown(dt); return; }
     const pl = g.player, s = this.spot;
-    const P = pl.getPos();
-    if (!this.arr.has('me')) {
+    const P = pl.getPos(), myD = Math.hypot(P.x - s.x, P.z - s.z);
+    this.rt += dt;
+    const racing = !this.arr.has('me') && !this.over;
+    if (racing) {
       this.t += dt;
-      if (!pl.dead && Math.hypot(P.x - s.x, P.z - s.z) < RADIUS) {
+      if (!pl.dead && myD < RADIUS) {
         this.arr.set('me', this.t);
         this.sendArrival();
         const rank = this.rank(this.t);
         g.hud.toast(`At the stand-up: ${ord(rank)} (${clock(this.t)})`, 4);
         g.audio.checkpoint();
+      }
+    }
+    // the last seconds tick down for whoever is still on the way
+    const leftS = Math.max(0, LIMIT - this.rt), n = Math.ceil(leftS);
+    if (racing && !this.watching && n <= 5 && n < this.beep) {
+      this.beep = n;
+      if (n > 0) g.audio.tone({ f0: 880, dur: 0.12, vol: 0.25, type: 'triangle' });
+    }
+    let outOfTime = false;
+    if (!this.over && this.rt >= LIMIT) {
+      this.over = true;
+      if (!this.arr.has('me') && !this.watching) {
+        this.short.set('me', myD);
+        this.sendArrival();
+        outOfTime = true;
       }
     }
 
@@ -284,18 +330,27 @@ export class Standup {
     const onTime = people.filter((p) => !p.late), pool = onTime.length ? onTime : people;
     const missing = pool.filter((p) => p.t == null);
     const hereN = pool.length - missing.length, hereNeed = quorum(pool.length);
-    // players joining late can reopen the roll call until enough of them get there too
-    this.complete = hereN >= hereNeed;
+    // players joining late can reopen the roll call until enough of them get there too; time running out closes it
+    this.complete = this.over || hereN >= hereNeed;
     const key = g.btn('D-pad ↑', 'D-pad ↑', 'N');
+    const { here, away } = this.standings(people);
+    const myRank = () => here.length + away.findIndex((p) => p.me) + 1;
+    const shortBy = () => `You were <b>${Math.round(this.short.get('me'))}&nbsp;m</b> short: ${ord(myRank())}.`;
     if (this.complete && !this.announced) {
       this.announced = true;
-      const order = people.filter((p) => p.t != null).sort((a, b) => a.t - b.t);
-      const sub = order.length === 1
+      const order = here.concat(this.over ? away : []);
+      const line = (p, i) => `${i + 1}. ${esc(p.name)} <b>${p.t != null ? clock(p.t) : p.d != null ? `${Math.round(p.d)} m` : '?'}</b>`;
+      const sub = people.length === 1
         ? 'Just you today. Invite the team from the pause screen (M).'
-        : order.slice(0, 10).map((p, i) => `${i + 1}. ${esc(p.name)} <b>${clock(p.t)}</b>`).join(' · ')
-          + (order.length > 10 ? ` · +${order.length - 10} more` : '');
-      g.hud.big('Roll call complete', `${sub}<br>Press <b>${key}</b> when you're ready to move the stand-up.`, 7, COLOR);
+        : order.slice(0, 10).map(line).join(' · ') + (order.length > 10 ? ` · +${order.length - 10} more` : '');
+      const mine = outOfTime ? `<br>${shortBy()}` : '';
+      g.hud.big(this.over && here.length < people.length ? "Time's up" : 'Roll call complete',
+        `${sub}${mine}<br>Press <b>${key}</b> when you're ready to move the stand-up.`, 7, COLOR);
       g.audio.fanfare(true);
+    } else if (outOfTime) {
+      // the roll call was already in, and we were still on the way
+      g.hud.big("Time's up", `${shortBy()}<br>Press <b>${key}</b> when you're ready for the next stand-up.`, 5, COLOR);
+      g.audio.tone({ f0: 330, dur: 0.4, vol: 0.3, type: 'triangle' });
     }
     // vote for the next stand-up (only once the roll call is complete; press again to take it back)
     if (this.complete && !g.paused && g.input.hit('KeyN')) {
@@ -314,14 +369,18 @@ export class Standup {
     const mine = this.arr.get('me');
     let obj;
     const ready = `${readyN}/${people.length} ready` + (need < people.length ? `, ${need} needed` : '');
-    const late = mine == null ? ` (you're ${Math.round(Math.hypot(P.x - s.x, P.z - s.z))}&nbsp;m away)` : '';
-    if (this.complete && !this.votes.has('me')) obj = `Roll call complete${late}. Press <b>${key}</b> when you're ready for the next stand-up · ${ready}`;
+    const togo = this.over || this.watching ? '' : ` · <b>${clock(n)}</b> left`;
+    const late = mine != null ? ''
+      : this.short.has('me') ? ` (you were ${Math.round(this.short.get('me'))}&nbsp;m short)`
+      : ` (you're ${Math.round(myD)}&nbsp;m away${togo})`;
+    const done = this.over ? "Time's up" : 'Roll call complete';
+    if (this.complete && !this.votes.has('me')) obj = `${done}${late}. Press <b>${key}</b> when you're ready for the next stand-up · ${ready}`;
     else if (this.complete) obj = `You're ready · ${ready} · ${key} to take it back`;
-    else if (mine == null) obj = `Race to the <b>daily stand-up</b> in ${s.name} · ${Math.round(Math.hypot(P.x - s.x, P.z - s.z))}&nbsp;m`;
+    else if (mine == null) obj = `Race to the <b>daily stand-up</b> in ${s.name} · ${Math.round(myD)}&nbsp;m${togo}`;
     else obj = `You're at the stand-up. Waiting on ${nameList(missing)}`
-      + (hereNeed < pool.length ? ` · ${hereN}/${pool.length} here, ${hereNeed} needed` : '');
+      + (hereNeed < pool.length ? ` · ${hereN}/${pool.length} here, ${hereNeed} needed` : '') + togo;
     g.hud.objective(obj);
-    this.drawPanel(people);
+    this.drawPanel(here, away, n);
   }
 
   // ---------------------------------------------------------------- before the first race
@@ -401,12 +460,11 @@ export class Standup {
     if (html !== this.lastPanel) { this.panel.innerHTML = html; this.lastPanel = html; }
   }
 
-  drawPanel(people) {
+  drawPanel(here, away, leftS) {
     if (!this.panel) return;
-    const here = people.filter((p) => p.t != null).sort((a, b) => a.t - b.t);
-    const away = people.filter((p) => p.t == null).sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
-    here.forEach((p, i) => { p.rank = i + 1; });
     const list = here.concat(away);
+    // once time is up, those who didn't make it are placed too, behind the finishers
+    list.forEach((p, i) => { p.rank = p.t != null || (this.over && p.d != null) ? i + 1 : null; });
 
     // as many rows as fit between the panel's top and the district name; compact rows in a big room
     const small = list.length >= SMALL_FROM;
@@ -424,7 +482,7 @@ export class Standup {
     const row = (p) => {
       const cls = p.t != null ? 'here' : 'away';
       const val = p.t != null ? clock(p.t) : p.d != null ? `${Math.round(p.d)} m` : '…';
-      const mark = p.t != null ? `${p.rank}` : '·';
+      const mark = p.rank ?? '·';
       const rdy = this.complete && p.ready ? '<b>READY</b>' : '';
       const name = esc(p.name) + (p.late ? ' <small>late</small>' : '');
       return `<div class="${cls}${p.me ? ' me' : ''}"><i>${mark}</i><span>${name}</span>${rdy}<em>${val}</em></div>`;
@@ -435,7 +493,9 @@ export class Standup {
       const what = [hHere && `${hHere} here`, hAway && `${hAway} coming`].filter(Boolean).join(', ');
       more = `<div class="more"><i></i><span>+${hidden.length} more (${what})</span></div>`;
     }
-    const html = `<h4>Roll call · ${this.spot.name} <small>${here.length}/${people.length}</small></h4>`
+    // the clock while the race is on (red in the last 10 s), the place once it's over
+    const what = this.over || this.watching ? this.spot.name : `<u class="${leftS <= 10 ? 'low' : ''}">${clock(leftS)}</u> left`;
+    const html = `<h4><span>Roll call · ${what}</span><small>${here.length}/${list.length}</small></h4>`
       + shown.map(row).join('') + more;
     this.panel.classList.toggle('small', small);
     if (html !== this.lastPanel) { this.panel.innerHTML = html; this.lastPanel = html; }
